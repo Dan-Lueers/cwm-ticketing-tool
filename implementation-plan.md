@@ -51,7 +51,7 @@ endpoint simulates incoming emails and outgoing emails are logged, so the whole 
       `POST /api/auth/sign-out`, `GET /api/auth/get-session`
 - [x] 2.3 Middleware: `requireAuth` (sets `req.user` / `req.session`, typed in `src/types/express.d.ts`)
 - [x] 2.3b `GET /api/me`: the signed-in user, 401 without a session
-- [ ] 2.4 Middleware: `requireAdmin` (403 unless `req.user.role` is `admin`)
+- [x] 2.4 Middleware: `requireAdmin` (403 unless `req.user.role` is `admin`; `server/src/auth/require-admin.ts`)
 - [ ] 2.4b Deactivated users can't sign in and lose their sessions (after 1.3b)
 - [ ] 2.5 Login rate limiting: check Better Auth's built-in limit (on in production only, `rateLimit` in
       `auth.ts`) fits. On Railway, check which client-IP headers arrive (`X-Forwarded-For` replaced or appended,
@@ -67,9 +67,10 @@ endpoint simulates incoming emails and outgoing emails are logged, so the whole 
 
 ## Phase 3 — User management (admin only)
 - [ ] 3.1 `GET /api/users`, `POST /api/users` (create agent), `PATCH /api/users/:id` (edit name, deactivate)
+      (`GET /api/users` done; create and edit not yet)
 - [ ] 3.2 Validation: unique email, password rules; admins can't deactivate themselves
 - [ ] 3.3 Integration tests, including agents getting 403
-- [ ] 3.4 Client: users page with list and "create agent" form (`/users` page exists, heading only)
+- [ ] 3.4 Client: users page with list and "create agent" form (list done; form not yet)
 
 **Done when:** the admin creates an agent, and that agent can log in but can't see the users page.
 

@@ -1,5 +1,7 @@
 import express, { type ErrorRequestHandler, type RequestHandler } from 'express'
+import { requireAdmin } from './auth/require-admin.ts'
 import { requireAuth, type GetSession } from './auth/require-auth.ts'
+import type { UserListItem } from './users/users.ts'
 
 export type AppDependencies = {
   /** Resolves if the database is reachable, rejects otherwise. */
@@ -8,9 +10,11 @@ export type AppDependencies = {
   authHandler: RequestHandler
   /** Looks up the session for the request headers (`auth.api.getSession`). */
   getSession: GetSession
+  /** All users for the admin's user list (`listUsers` from src/users/users.ts). */
+  listUsers: () => Promise<UserListItem[]>
 }
 
-export function createApp({ checkDatabase, authHandler, getSession }: AppDependencies) {
+export function createApp({ checkDatabase, authHandler, getSession, listUsers }: AppDependencies) {
   const app = express()
 
   // Better Auth reads the raw request body, so it must be mounted before express.json().
@@ -31,6 +35,11 @@ export function createApp({ checkDatabase, authHandler, getSession }: AppDepende
   // The signed-in user (401 without a session). Not under /api/auth: Better Auth answers everything there.
   app.get('/api/me', requireAuth(getSession), (req, res) => {
     res.json({ user: req.user })
+  })
+
+  // Admin only: 401 without a session, 403 for agents.
+  app.get('/api/users', requireAuth(getSession), requireAdmin, async (_req, res) => {
+    res.json({ users: await listUsers() })
   })
 
   // Unknown API routes return JSON instead of Express's default HTML page.
