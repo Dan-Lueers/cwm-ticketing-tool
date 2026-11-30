@@ -6,3 +6,10 @@ export class EmailTakenError extends Error {
     super('A user with this email already exists')
   }
 }
+
+/** Thrown by `updateUser` when there's no user with that id. */
+export class UserNotFoundError extends Error {
+  constructor() {
+    super('User not found')
+  }
+}

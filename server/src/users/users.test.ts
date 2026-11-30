@@ -1,5 +1,5 @@
 // Integration test against the real database (DATABASE_URL), through the real Express app and real sessions.
-import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { toNodeHandler } from 'better-auth/node'
@@ -8,8 +8,8 @@ import { auth } from '../auth/auth.ts'
 import { checkDatabase, prisma } from '../db/prisma.ts'
 import { ensureUser } from '../db/seed.ts'
 import { Role } from '../generated/prisma/enums.ts'
-import { EmailTakenError } from './errors.ts'
-import { createUser, listUsers } from './users.ts'
+import { EmailTakenError, UserNotFoundError } from './errors.ts'
+import { createUser, listUsers, updateUser } from './users.ts'
 
 const id = crypto.randomUUID()
 const adminEmail = `users-admin-${id}@example.com`
@@ -31,6 +31,7 @@ beforeAll(async () => {
     getSession: (headers) => auth.api.getSession({ headers }),
     listUsers,
     createUser,
+    updateUser,
   })
   server = app.listen(0)
   await new Promise<void>((resolve) => server.once('listening', resolve))
@@ -39,7 +40,8 @@ beforeAll(async () => {
 
 afterAll(async () => {
   server.close()
-  await prisma.user.deleteMany({ where: { email: { in: [adminEmail, agentEmail, newEmail, postedEmail] } } })
+  // Every user this file creates has an email ending in -<id>@example.com.
+  await prisma.user.deleteMany({ where: { email: { endsWith: `-${id}@example.com` } } })
 })
 
 async function signInCookie(email: string, userPassword = password) {
@@ -125,4 +127,118 @@ test('an agent gets 403 from POST /api/users', async () => {
     body: JSON.stringify({ name: 'Sneaky', email: `sneaky-${id}@example.com`, password: 'sneaky-password' }),
   })
   expect(res.status).toBe(403)
+})
+
+/** Status of a sign-in attempt (200 = signed in, 401 = wrong email or password). */
+async function signInStatus(email: string, userPassword: string) {
+  const res = await fetch(`${baseUrl}/api/auth/sign-in/email`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email, password: userPassword }),
+  })
+  return res.status
+}
+
+/** Status of GET /api/me with this cookie (200 while the session is valid, 401 once it's gone). */
+async function meStatus(cookie: string) {
+  return (await fetch(`${baseUrl}/api/me`, { headers: { cookie } })).status
+}
+
+describe('updateUser', () => {
+  let n = 0
+  /** A fresh agent for one test, with a unique email that afterAll cleans up. */
+  async function freshAgent(userPassword = 'old-password') {
+    const email = `users-edit${++n}-${id}@example.com`
+    const user = await createUser({ name: `Edit Agent ${n}`, email, password: userPassword })
+    return { ...user, password: userPassword }
+  }
+
+  test('without a password: changes name and email and keeps the password and sessions', async () => {
+    const agent = await freshAgent()
+    const cookie = await signInCookie(agent.email, agent.password)
+    const newAgentEmail = `users-renamed${n}-${id}@example.com`
+
+    const updated = await updateUser(agent.id, { name: 'Renamed Agent', email: newAgentEmail, password: undefined })
+
+    expect(updated).toEqual({ id: agent.id, name: 'Renamed Agent', email: newAgentEmail, role: Role.agent, createdAt: agent.createdAt })
+    expect(await signInStatus(newAgentEmail, agent.password)).toBe(200)
+    expect(await meStatus(cookie)).toBe(200)
+  })
+
+  test('with a password: the new one signs in, the old one no longer does, and sessions are signed out', async () => {
+    const agent = await freshAgent()
+    const cookie = await signInCookie(agent.email, agent.password)
+
+    await updateUser(agent.id, { name: agent.name, email: agent.email, password: 'brand-new-password' })
+
+    expect(await signInStatus(agent.email, 'old-password')).toBe(401)
+    expect(await signInStatus(agent.email, 'brand-new-password')).toBe(200)
+    expect(await meStatus(cookie)).toBe(401)
+  })
+
+  test('keeps the session in keepSessionId when the password changes', async () => {
+    const agent = await freshAgent()
+    const kept = await signInCookie(agent.email, agent.password)
+    const other = await signInCookie(agent.email, agent.password)
+    const keptToken = decodeURIComponent(kept.split('=')[1]!).split('.')[0]!
+    const keptSession = await prisma.session.findUniqueOrThrow({ where: { token: keptToken } })
+
+    await updateUser(agent.id, { name: agent.name, email: agent.email, password: 'brand-new-password' }, { keepSessionId: keptSession.id })
+
+    expect(await meStatus(kept)).toBe(200)
+    expect(await meStatus(other)).toBe(401)
+  })
+
+  test('refuses an email another user has, and changes nothing', async () => {
+    const agent = await freshAgent()
+
+    await expect(updateUser(agent.id, { name: 'Should Not Stick', email: adminEmail, password: 'brand-new-password' })).rejects.toBeInstanceOf(
+      EmailTakenError,
+    )
+
+    expect(await prisma.user.findUniqueOrThrow({ where: { id: agent.id }, select: { name: true, email: true } })).toEqual({
+      name: agent.name,
+      email: agent.email,
+    })
+    expect(await signInStatus(agent.email, agent.password)).toBe(200)
+  })
+
+  test('throws UserNotFoundError for an unknown id', async () => {
+    await expect(
+      updateUser('does-not-exist', { name: 'Nobody', email: `users-nobody-${id}@example.com`, password: undefined }),
+    ).rejects.toBeInstanceOf(UserNotFoundError)
+  })
+
+  test("an admin edits an agent's password with PATCH /api/users/:id; changing their own keeps them signed in", async () => {
+    const agent = await freshAgent()
+    const agentCookie = await signInCookie(agent.email, agent.password)
+    const adminCookie = await signInCookie(adminEmail)
+    const patch = (userId: string, body: unknown) =>
+      fetch(`${baseUrl}/api/users/${userId}`, {
+        method: 'PATCH',
+        headers: { cookie: adminCookie, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+
+    const res = await patch(agent.id, { name: agent.name, email: agent.email, password: 'set-by-admin' })
+    expect(res.status).toBe(200)
+    expect(await meStatus(agentCookie)).toBe(401)
+    expect(await signInStatus(agent.email, 'set-by-admin')).toBe(200)
+
+    const admin = await prisma.user.findUniqueOrThrow({ where: { email: adminEmail } })
+    expect((await patch(admin.id, { name: admin.name, email: adminEmail, password: password })).status).toBe(200)
+    expect(await meStatus(adminCookie)).toBe(200)
+  })
+
+  test('an agent gets 403 from PATCH /api/users/:id', async () => {
+    const agent = await freshAgent()
+    const cookie = await signInCookie(agentEmail)
+    const res = await fetch(`${baseUrl}/api/users/${agent.id}`, {
+      method: 'PATCH',
+      headers: { cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Hacked', email: agent.email }),
+    })
+    expect(res.status).toBe(403)
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: agent.id } })).name).toBe(agent.name)
+  })
 })

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
-import { fireEvent, screen, waitForElementToBeRemoved, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, waitForElementToBeRemoved, within } from '@testing-library/react'
 import axios, { AxiosError, AxiosHeaders, type AxiosResponse } from 'axios'
 import { renderWithQueryClient } from '../../test/render.tsx'
 import { UsersPage } from './UsersPage.tsx'
@@ -30,6 +30,7 @@ const renderPage = () => renderWithQueryClient(<UsersPage />)
 afterEach(() => {
   ;(axios.get as unknown as { mockRestore?: () => void }).mockRestore?.()
   ;(axios.post as unknown as { mockRestore?: () => void }).mockRestore?.()
+  ;(axios.patch as unknown as { mockRestore?: () => void }).mockRestore?.()
 })
 
 // The table's own rendering (skeleton rows, cells, badges, empty state) is tested in UsersTable.test.tsx; these
@@ -191,5 +192,97 @@ describe('"New user" dialog', () => {
     // Give a close (and its exit animation) time to happen before checking it didn't.
     await new Promise((resolve) => setTimeout(resolve, 100))
     expect(screen.getByRole('dialog', { name: 'New user' })).toBeInTheDocument()
+  })
+})
+
+test("every row has an edit button that opens the form with that row's user, and saving reloads the list", async () => {
+  let renamed = false
+  const get = mockGet(() =>
+    ok({ users: renamed ? [users[0], { ...users[1], name: 'Robert Agent' }] : users })(),
+  )
+  const patch = spyOn(axios, 'patch').mockImplementation((async () => {
+    renamed = true
+    return { data: { user: { ...users[1], name: 'Robert Agent' } }, status: 200 }
+  }) as typeof axios.patch)
+
+  renderPage()
+  await screen.findByText('Ada Admin')
+  expect(screen.getByRole('button', { name: 'Edit Ada Admin' })).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Edit Bob Agent' }))
+
+  const dialog = await screen.findByRole('dialog', { name: 'Edit user' })
+  expect(within(dialog).getByLabelText('Name')).toHaveValue('Bob Agent')
+  expect(within(dialog).getByLabelText('Email')).toHaveValue('bob@example.com')
+  fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'Robert Agent' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }))
+
+  await waitForElementToBeRemoved(() => screen.queryByRole('dialog'))
+  expect(await screen.findByText('Robert Agent')).toBeInTheDocument()
+  expect(screen.queryByText('Bob Agent')).not.toBeInTheDocument()
+  expect(patch).toHaveBeenCalledWith('/api/users/u2', { name: 'Robert Agent', email: 'bob@example.com', password: undefined })
+  expect(get).toHaveBeenCalledTimes(2)
+})
+
+describe('one dialog for creating and editing', () => {
+  test('each row has an icon edit button named after its user', async () => {
+    mockGet(ok({ users }))
+    renderPage()
+    await screen.findByText('Ada Admin')
+
+    for (const user of users) {
+      const button = screen.getByRole('button', { name: `Edit ${user.name}` })
+      expect(button).toHaveAttribute('title', `Edit ${user.name}`)
+      expect(button.querySelector('svg')).toBeInTheDocument()
+    }
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  test('switches between editing a user and creating a new one, with fresh values each time', async () => {
+    mockGet(ok({ users }))
+    renderPage()
+    await screen.findByText('Ada Admin')
+
+    const open = async (buttonName: string, title: string) => {
+      fireEvent.click(screen.getByRole('button', { name: buttonName }))
+      return screen.findByRole('dialog', { name: title })
+    }
+    const close = async (dialog: HTMLElement) => {
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+      await waitForElementToBeRemoved(() => screen.queryByRole('dialog'))
+    }
+
+    const editBob = await open('Edit Bob Agent', 'Edit user')
+    expect(within(editBob).getByLabelText('Name')).toHaveValue('Bob Agent')
+    fireEvent.change(within(editBob).getByLabelText('Name'), { target: { value: 'Typed but cancelled' } })
+    await close(editBob)
+
+    const create = await open('New user', 'New user')
+    expect(within(create).getByLabelText('Name')).toHaveValue('')
+    expect(within(create).getByLabelText('Email')).toHaveValue('')
+    await close(create)
+
+    const editAda = await open('Edit Ada Admin', 'Edit user')
+    expect(within(editAda).getByLabelText('Name')).toHaveValue('Ada Admin')
+    expect(within(editAda).getByLabelText('Email')).toHaveValue('ada@example.com')
+    await close(editAda)
+
+    const editBobAgain = await open('Edit Bob Agent', 'Edit user')
+    expect(within(editBobAgain).getByLabelText('Name')).toHaveValue('Bob Agent')
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+  })
+
+  test('closing returns focus to the button that opened the dialog', async () => {
+    mockGet(ok({ users }))
+    renderPage()
+    await screen.findByText('Ada Admin')
+    const editBob = screen.getByRole('button', { name: 'Edit Bob Agent' })
+    editBob.focus()
+
+    fireEvent.click(editBob)
+    await screen.findByRole('dialog', { name: 'Edit user' })
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+
+    await waitForElementToBeRemoved(() => screen.queryByRole('dialog'))
+    await waitFor(() => expect(document.activeElement).toBe(editBob))
   })
 })

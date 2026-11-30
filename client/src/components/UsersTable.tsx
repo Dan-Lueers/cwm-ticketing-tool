@@ -9,6 +9,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table.tsx'
+import type { ReactNode } from 'react'
 import type { SessionUser } from '../lib/auth-client.ts'
 
 /** One row of `GET /api/users` (server/src/users/users.ts → UserListItem; dates arrive as ISO strings). */
@@ -22,8 +23,15 @@ const skeletonRows = ['w-32', 'w-24', 'w-40', 'w-28', 'w-36']
 /**
  * The user list as a table, in the order given. `users` is `undefined` while the list loads: the table then shows
  * skeleton rows under the real column headers and is marked busy. Fetching and errors are up to the caller.
+ * `actions` renders the buttons at the end of each user's row (e.g. the edit button).
  */
-export function UsersTable({ users }: { users: UserListItem[] | undefined }) {
+export function UsersTable({
+  users,
+  actions,
+}: {
+  users: UserListItem[] | undefined
+  actions: (user: UserListItem) => ReactNode
+}) {
   const isLoading = users === undefined
 
   return (
@@ -36,6 +44,9 @@ export function UsersTable({ users }: { users: UserListItem[] | undefined }) {
             <TableHead>Email</TableHead>
             <TableHead>Role</TableHead>
             <TableHead>Created</TableHead>
+            <TableHead className="w-0">
+              <span className="sr-only">Actions</span>
+            </TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -54,11 +65,14 @@ export function UsersTable({ users }: { users: UserListItem[] | undefined }) {
                 <TableCell>
                   <Skeleton className="h-4 w-24" />
                 </TableCell>
+                <TableCell>
+                  <Skeleton className="size-7 rounded-md" />
+                </TableCell>
               </TableRow>
             ))
           ) : users.length === 0 ? (
             <TableRow>
-              <TableCell colSpan={4} className="h-24 text-center text-muted-foreground">
+              <TableCell colSpan={5} className="h-24 text-center text-muted-foreground">
                 No users yet.
               </TableCell>
             </TableRow>
@@ -73,6 +87,7 @@ export function UsersTable({ users }: { users: UserListItem[] | undefined }) {
                   </Badge>
                 </TableCell>
                 <TableCell className="text-muted-foreground">{dateFormat.format(new Date(user.createdAt))}</TableCell>
+                <TableCell className="text-right">{actions(user)}</TableCell>
               </TableRow>
             ))
           )}

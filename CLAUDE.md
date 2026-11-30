@@ -155,7 +155,7 @@ nothing.
 
 Validation rules for data the client sends to the API are defined **once**, as Zod schemas in the `core` workspace
 package, and imported by both sides. Never copy a schema into the client or server. Example: `createUserSchema` in
-`core/src/users.ts`, used by `POST /api/users` (`server/src/app.ts`) and `CreateUserDialog.tsx`.
+`core/src/users.ts`, used by `POST /api/users` (`server/src/app.ts`) and `UserFormDialog.tsx`.
 
 **Defining a schema**
 - One file per resource in `core/src/` (`users.ts`, later `tickets.ts`, ...), imported as `core/<file>` without
@@ -166,6 +166,11 @@ package, and imported by both sides. Never copy a schema into the client or serv
 - Write the user-facing message on every rule (`.min(3, 'Name must be at least 3 characters')`). The form shows it
   under the field, and the API returns the same text as `{ error }`.
 - Normalise in the schema (`.trim()`, `.toLowerCase()` for emails), so client and server store the same value.
+- Build related schemas from the same field rules (`name`, `email`, `password` consts in `core/src/users.ts`), so
+  create and update can't drift apart.
+- A form field that may stay blank to mean "unchanged" (the edit form's password) is `''` in the form and parses
+  to `undefined` (`.optional().transform(v => v === '' ? undefined : v).pipe(rule.optional())`). Export both types:
+  `z.input` for the form values and `z.output` for what the server gets (`UpdateUserFormValues` / `UpdateUserInput`).
 - `core` is plain TypeScript run by both Vite and Bun: only import `zod` (and other files in `core`). Nothing from
   Prisma, Express, Better Auth, React or the DOM, and no server secrets, since it ships in the client bundle.
 - Test the rules in `core/src/<file>.test.ts` (`bun test`): accepted boundaries, each rejected value with its
@@ -180,6 +185,11 @@ package, and imported by both sides. Never copy a schema into the client or serv
 
 **Client**
 - Forms use the same schema with React Hook Form: `useForm<CreateUserInput>({ resolver: zodResolver(createUserSchema) })`.
+  When input and output types differ, pass both: `useForm<UpdateUserFormValues, unknown, UpdateUserInput>(...)`.
+- Creating and editing share one dialog: `UserFormDialog` (`client/src/components/UserFormDialog.tsx`), with the
+  fields in `UserFormFields`. The page renders it once and owns a single state, `{ open, user? }` (no `user` =
+  create); the "New user" and row edit buttons only set that state. Closing changes only `open`, so the content
+  stays right while it animates out. Follow this for other create/edit dialogs: one dialog per page, not one per row.
   The submit handler gets the parsed (trimmed, normalised) values; send those to the API.
 - Server-only errors (409, network) come back through the mutation and are shown with `apiErrorMessage`.
 

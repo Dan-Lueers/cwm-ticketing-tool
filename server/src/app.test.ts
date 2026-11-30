@@ -1,10 +1,10 @@
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, describe, expect, test } from 'bun:test'
 import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { createApp, type AppDependencies } from './app.ts'
 import type { Session } from './auth/auth.ts'
 import { Role } from './generated/prisma/enums.ts'
-import { EmailTakenError } from './users/errors.ts'
+import { EmailTakenError, UserNotFoundError } from './users/errors.ts'
 
 let server: Server | undefined
 
@@ -27,7 +27,10 @@ async function start(deps: Partial<AppDependencies> = {}) {
     getSession: async () => null,
     listUsers: async () => sampleUsers,
     createUser: async () => {
-      throw new Error("createUser not stubbed")
+      throw new Error('createUser not stubbed')
+    },
+    updateUser: async () => {
+      throw new Error('updateUser not stubbed')
     },
     ...deps,
   })
@@ -223,4 +226,126 @@ test('POST /api/users returns 409 when the email is taken', async () => {
   const res = await postUser(baseUrl, validInput)
   expect(res.status).toBe(409)
   expect(await res.json()).toEqual({ error: 'A user with this email already exists' })
+})
+
+describe('PATCH /api/users/:id', () => {
+  const edit = { name: 'Carol Agent', email: 'carol@example.com' }
+
+  /** PATCHes `body` as JSON to /api/users/:id. */
+  function patchUser(baseUrl: string, id: string, body: unknown) {
+    return fetch(`${baseUrl}/api/users/${id}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+  }
+
+  /** A fake `updateUser` that records its arguments and returns the changed user. */
+  function recordingUpdateUser() {
+    const calls: unknown[][] = []
+    const updateUser: AppDependencies['updateUser'] = async (id, input, options) => {
+      calls.push([id, input, options])
+      return { id, name: input.name, email: input.email, role: Role.agent, createdAt: new Date('2026-11-03T10:00:00Z') }
+    }
+    return { calls, updateUser }
+  }
+
+  /** Signs every request in as an admin whose session id is `s-admin`. */
+  const signedInAdmin: AppDependencies['getSession'] = async () =>
+    ({ user: { id: 'u1', name: 'Admin', email: 'a@example.com', role: Role.admin }, session: { id: 's-admin' } }) as Session
+
+  test('returns 401 without a session', async () => {
+    const { calls, updateUser } = recordingUpdateUser()
+    const baseUrl = await start({ updateUser })
+    const res = await patchUser(baseUrl, 'u2', edit)
+    expect(res.status).toBe(401)
+    expect(calls).toHaveLength(0)
+  })
+
+  test('returns 403 for agents', async () => {
+    const { calls, updateUser } = recordingUpdateUser()
+    const baseUrl = await start({ getSession: signedInAs(Role.agent), updateUser })
+    const res = await patchUser(baseUrl, 'u2', edit)
+    expect(res.status).toBe(403)
+    expect(await res.json()).toEqual({ error: 'Forbidden' })
+    expect(calls).toHaveLength(0)
+  })
+
+  test('without a password: updates name and email only, and returns the user', async () => {
+    const { calls, updateUser } = recordingUpdateUser()
+    const baseUrl = await start({ getSession: signedInAdmin, updateUser })
+    const res = await patchUser(baseUrl, 'u2', { name: ' Carol Agent ', email: ' Carol@Example.com ', password: '' })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({
+      user: { id: 'u2', name: 'Carol Agent', email: 'carol@example.com', role: 'agent', createdAt: '2026-11-03T10:00:00.000Z' },
+    })
+    expect(calls).toEqual([['u2', { ...edit, password: undefined }, { keepSessionId: 's-admin' }]])
+  })
+
+  test("with a password: passes it on, with the admin's session to keep", async () => {
+    const { calls, updateUser } = recordingUpdateUser()
+    const baseUrl = await start({ getSession: signedInAdmin, updateUser })
+    const res = await patchUser(baseUrl, 'u2', { ...edit, password: 'new-password' })
+    expect(res.status).toBe(200)
+    expect(calls).toEqual([['u2', { ...edit, password: 'new-password' }, { keepSessionId: 's-admin' }]])
+  })
+
+  test('ignores a role in the body', async () => {
+    const { calls, updateUser } = recordingUpdateUser()
+    const baseUrl = await start({ getSession: signedInAdmin, updateUser })
+    await patchUser(baseUrl, 'u2', { ...edit, role: 'admin' })
+    expect(calls[0]?.[1]).toEqual({ ...edit, password: undefined })
+  })
+
+  for (const [field, value, message] of [
+    ['name', 'Al', 'Name must be at least 3 characters'],
+    ['email', 'not-an-email', 'Enter a valid email address'],
+    ['password', '1234567', 'Password must be at least 8 characters'],
+    ['password', ' '.repeat(8), "Password can't start or end with a space"],
+  ] as const) {
+    test(`returns 400 for ${field} ${JSON.stringify(value)}`, async () => {
+      const { calls, updateUser } = recordingUpdateUser()
+      const baseUrl = await start({ getSession: signedInAdmin, updateUser })
+      const res = await patchUser(baseUrl, 'u2', { ...edit, [field]: value })
+      expect(res.status).toBe(400)
+      expect(await res.json()).toEqual({ error: message })
+      expect(calls).toHaveLength(0)
+    })
+  }
+
+  test('returns 404 for an unknown user', async () => {
+    const baseUrl = await start({
+      getSession: signedInAdmin,
+      updateUser: async () => {
+        throw new UserNotFoundError()
+      },
+    })
+    const res = await patchUser(baseUrl, 'nope', edit)
+    expect(res.status).toBe(404)
+    expect(await res.json()).toEqual({ error: 'User not found' })
+  })
+
+  test('returns 409 when another user has the email', async () => {
+    const baseUrl = await start({
+      getSession: signedInAdmin,
+      updateUser: async () => {
+        throw new EmailTakenError()
+      },
+    })
+    const res = await patchUser(baseUrl, 'u2', edit)
+    expect(res.status).toBe(409)
+    expect(await res.json()).toEqual({ error: 'A user with this email already exists' })
+  })
+
+  test('returns JSON 500 when updating fails', async () => {
+    const baseUrl = await start({
+      getSession: signedInAdmin,
+      updateUser: async () => {
+        throw new Error('database down')
+      },
+    })
+    const res = await patchUser(baseUrl, 'u2', edit)
+    expect(res.status).toBe(500)
+    expect(await res.json()).toEqual({ error: 'Internal server error' })
+  })
 })

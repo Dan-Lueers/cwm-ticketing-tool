@@ -67,7 +67,7 @@ endpoint simulates incoming emails and outgoing emails are logged, so the whole 
 
 ## Phase 3 — User management (admin only)
 - [ ] 3.1 `GET /api/users`, `POST /api/users` (create agent), `PATCH /api/users/:id` (edit name, deactivate)
-      (`GET` and `POST` done; `PATCH` not yet)
+      (`GET`, `POST` and `PATCH` for name, email and password done; deactivating not yet)
 - [ ] 3.2 Validation: unique email, password rules; admins can't deactivate themselves
       (unique email, name ≥ 3 and password 8-128 done; deactivation rule not yet)
 - [ ] 3.3 Integration tests, including agents getting 403

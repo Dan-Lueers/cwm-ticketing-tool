@@ -1,8 +1,8 @@
 import express, { type ErrorRequestHandler, type RequestHandler } from 'express'
 import { requireAdmin } from './auth/require-admin.ts'
 import { requireAuth, type GetSession } from './auth/require-auth.ts'
-import { createUserSchema, type CreateUserInput } from 'core/users'
-import { EmailTakenError } from './users/errors.ts'
+import { createUserSchema, updateUserSchema, type CreateUserInput, type UpdateUserInput } from 'core/users'
+import { EmailTakenError, UserNotFoundError } from './users/errors.ts'
 import type { UserListItem } from './users/users.ts'
 
 export type AppDependencies = {
@@ -16,9 +16,14 @@ export type AppDependencies = {
   listUsers: () => Promise<UserListItem[]>
   /** Creates an agent (`createUser` from src/users/users.ts); throws `EmailTakenError` for a used email. */
   createUser: (input: CreateUserInput) => Promise<UserListItem>
+  /**
+   * Changes a user (`updateUser` from src/users/users.ts); throws `UserNotFoundError` for an unknown id and
+   * `EmailTakenError` for an email another user has.
+   */
+  updateUser: (id: string, input: UpdateUserInput, options: { keepSessionId?: string }) => Promise<UserListItem>
 }
 
-export function createApp({ checkDatabase, authHandler, getSession, listUsers, createUser }: AppDependencies) {
+export function createApp({ checkDatabase, authHandler, getSession, listUsers, createUser, updateUser }: AppDependencies) {
   const app = express()
 
   // Better Auth reads the raw request body, so it must be mounted before express.json().
@@ -56,6 +61,28 @@ export function createApp({ checkDatabase, authHandler, getSession, listUsers, c
     try {
       res.status(201).json({ user: await createUser(parsed.data) })
     } catch (err) {
+      if (!(err instanceof EmailTakenError)) throw err
+      res.status(409).json({ error: err.message })
+    }
+  })
+
+  // Admin only: changes a user's name, email and (if given) password. 400 for invalid input, 404 for an unknown id,
+  // 409 if another user has the email.
+  app.patch('/api/users/:id', requireAuth(getSession), requireAdmin, async (req, res) => {
+    // A named route parameter is always one string; Express 5's types widen it once middleware runs first.
+    const id = req.params.id as string
+    const parsed = updateUserSchema.safeParse(req.body)
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid input' })
+      return
+    }
+    try {
+      res.json({ user: await updateUser(id, parsed.data, { keepSessionId: req.session?.id }) })
+    } catch (err) {
+      if (err instanceof UserNotFoundError) {
+        res.status(404).json({ error: err.message })
+        return
+      }
       if (!(err instanceof EmailTakenError)) throw err
       res.status(409).json({ error: err.message })
     }
