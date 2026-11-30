@@ -33,7 +33,7 @@ export function CreateUserDialog() {
     register,
     handleSubmit,
     reset,
-    formState: { errors },
+    formState: { errors, isSubmitting },
   } = useForm<CreateUserInput>({ resolver: zodResolver(createUserSchema), defaultValues: emptyValues })
 
   const createUser = useMutation({
@@ -45,6 +45,13 @@ export function CreateUserDialog() {
       await queryClient.invalidateQueries({ queryKey: ['users'] })
     },
   })
+
+  // Awaiting the request keeps `isSubmitting` true until it's done, so the submit button stays disabled and a double
+  // click can't send the user twice (handleSubmit doesn't block a second submit on its own). The error is shown from
+  // `createUser.error`; it's caught here only because handleSubmit rethrows whatever this function throws.
+  async function onSubmit(values: CreateUserInput) {
+    await createUser.mutateAsync(values).catch(() => {})
+  }
 
   // Every opening starts with an empty form and no error from last time.
   function handleOpenChange(next: boolean) {
@@ -60,7 +67,7 @@ export function CreateUserDialog() {
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger render={<Button />}>New user</DialogTrigger>
       <DialogContent>
-        <form noValidate onSubmit={handleSubmit((values) => createUser.mutate(values))} className="grid gap-4">
+        <form noValidate onSubmit={handleSubmit(onSubmit)} className="grid gap-4">
           <DialogHeader>
             <DialogTitle>New user</DialogTitle>
             <DialogDescription>Creates an agent who can sign in with this email and password.</DialogDescription>
@@ -126,8 +133,8 @@ export function CreateUserDialog() {
 
           <DialogFooter>
             <DialogClose render={<Button type="button" variant="outline" />}>Cancel</DialogClose>
-            <Button type="submit" disabled={createUser.isPending}>
-              {createUser.isPending ? 'Creating…' : 'Create user'}
+            <Button type="submit" disabled={isSubmitting}>
+              {isSubmitting ? 'Creating…' : 'Create user'}
             </Button>
           </DialogFooter>
         </form>

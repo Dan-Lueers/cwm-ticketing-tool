@@ -14,6 +14,10 @@ test('accepts the shortest allowed name and password', () => {
   expect(firstError({ ...valid, name: 'Bob', password: '12345678' })).toBeUndefined()
 })
 
+test('keeps the password exactly as typed, spaces inside included', () => {
+  expect(createUserSchema.parse({ ...valid, password: 'correct horse battery' }).password).toBe('correct horse battery')
+})
+
 test.each([
   ['name', 'Al', 'Name must be at least 3 characters'],
   ['name', '   Al   ', 'Name must be at least 3 characters'],
@@ -21,6 +25,10 @@ test.each([
   ['email', 'not-an-email', 'Enter a valid email address'],
   ['password', '1234567', 'Password must be at least 8 characters'],
   ['password', 'x'.repeat(129), 'Password must be at most 128 characters'],
+  ['password', ' '.repeat(8), "Password can't start or end with a space"],
+  ['password', '\t'.repeat(8), "Password can't start or end with a space"],
+  ['password', ' secret-password', "Password can't start or end with a space"],
+  ['password', 'secret-password ', "Password can't start or end with a space"],
 ])('rejects %s %p', (field, value, message) => {
   expect(firstError({ ...valid, [field]: value })).toBe(message)
 })

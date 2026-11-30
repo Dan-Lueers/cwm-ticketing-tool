@@ -1,4 +1,4 @@
-import { afterEach, expect, spyOn, test } from 'bun:test'
+import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { fireEvent, screen, waitForElementToBeRemoved, within } from '@testing-library/react'
 import axios, { AxiosError, AxiosHeaders, type AxiosResponse } from 'axios'
 import { renderWithQueryClient } from '../../test/render.tsx'
@@ -129,4 +129,67 @@ test('creating a user from the "New user" dialog reloads the list', async () => 
   expect(await screen.findByText('Carol Agent')).toBeInTheDocument()
   expect(post).toHaveBeenCalledTimes(1)
   expect(get).toHaveBeenCalledTimes(2)
+})
+
+describe('"New user" dialog', () => {
+  /** Renders the page with an empty user list and opens the dialog with the "New user" button. */
+  async function openDialog() {
+    mockGet(ok({ users: [] }))
+    renderPage()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'New user' }))
+    return screen.findByRole('dialog', { name: 'New user' })
+  }
+
+  /** Everything a real mouse click fires, in order (Base UI closes on the click, not on pointer-down alone). */
+  function clickLikeAUser(element: Element) {
+    fireEvent.pointerDown(element, { button: 0, pointerType: 'mouse' })
+    fireEvent.mouseDown(element, { button: 0 })
+    fireEvent.pointerUp(element, { button: 0, pointerType: 'mouse' })
+    fireEvent.mouseUp(element, { button: 0 })
+    fireEvent.click(element, { button: 0 })
+  }
+
+  /** The dimmed backdrop around the dialog: what a click "outside" the dialog lands on. It has no role or text. */
+  const backdrop = () => document.querySelector("[data-slot='dialog-overlay']")!
+
+  test('clicking the button shows the dialog with the form, focused on its first field', async () => {
+    const dialog = await openDialog()
+
+    expect(within(dialog).getByLabelText('Name')).toBeInTheDocument()
+    expect(within(dialog).getByLabelText('Email')).toBeInTheDocument()
+    expect(within(dialog).getByLabelText('Password')).toBeInTheDocument()
+    expect(dialog).toContainElement(document.activeElement as HTMLElement)
+  })
+
+  test('pressing Escape hides the dialog', async () => {
+    await openDialog()
+
+    // Keyboard events go to the focused element, which is inside the dialog.
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+
+    await waitForElementToBeRemoved(() => screen.queryByRole('dialog'))
+    expect(screen.getByRole('button', { name: 'New user' })).toBeInTheDocument()
+  })
+
+  test('clicking outside the dialog hides it', async () => {
+    await openDialog()
+    expect(backdrop()).toBeInTheDocument()
+
+    clickLikeAUser(backdrop())
+
+    await waitForElementToBeRemoved(() => screen.queryByRole('dialog'))
+    expect(backdrop()).toBeNull()
+  })
+
+  test('clicking inside the dialog keeps it open', async () => {
+    const dialog = await openDialog()
+
+    clickLikeAUser(within(dialog).getByRole('heading', { name: 'New user' }))
+    clickLikeAUser(within(dialog).getByLabelText('Name'))
+
+    // Give a close (and its exit animation) time to happen before checking it didn't.
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(screen.getByRole('dialog', { name: 'New user' })).toBeInTheDocument()
+  })
 })

@@ -193,6 +193,7 @@ for (const [field, value, message] of [
   ['email', 'not-an-email', 'Enter a valid email address'],
   ['password', '1234567', 'Password must be at least 8 characters'],
   ['password', 'x'.repeat(129), 'Password must be at most 128 characters'],
+  ['password', ' '.repeat(8), "Password can't start or end with a space"],
 ] as const) {
   test(`POST /api/users returns 400 for ${field} ${JSON.stringify(value.slice(0, 20))}`, async () => {
     const { calls, createUser } = recordingCreateUser()
