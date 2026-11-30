@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import axios from 'axios'
+import { Skeleton } from '@/components/ui/skeleton.tsx'
 import { apiErrorMessage } from '../lib/api.ts'
 import { authClient } from '../lib/auth-client.ts'
 
@@ -31,7 +32,11 @@ export function HomePage() {
             <p>Database: {health.data.database}</p>
           </>
         ) : (
-          <p>Checking…</p>
+          <div aria-busy="true" className="space-y-2 py-0.5">
+            <span className="sr-only">Checking the API…</span>
+            <Skeleton className="h-4 w-20" />
+            <Skeleton className="h-4 w-28" />
+          </div>
         )}
       </div>
     </div>

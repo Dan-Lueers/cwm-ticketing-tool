@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { NavLink, useNavigate } from 'react-router'
+import { Link, NavLink, useNavigate } from 'react-router'
 import { Button } from '@/components/ui/button.tsx'
 import { authClient, type SessionUser } from '../lib/auth-client.ts'
 import { queryClient } from '../lib/query-client.ts'
@@ -24,7 +24,9 @@ export function NavBar({ user }: { user: SessionUser }) {
     <header className="border-b bg-background">
       <nav className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3">
         <div className="flex items-center gap-6">
-          <span className="font-semibold">Ticketing Tool</span>
+          <Link to="/" className="font-semibold hover:text-foreground/80">
+            Ticketing Tool
+          </Link>
           {/* Only a convenience: /users is guarded by <RequireAdmin />, and admin APIs check the role on the server. */}
           {user.role === 'admin' && (
             <NavLink

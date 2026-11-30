@@ -1,7 +1,16 @@
 import { useQuery } from '@tanstack/react-query'
 import axios from 'axios'
 import { Badge } from '@/components/ui/badge.tsx'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table.tsx'
+import { Skeleton } from '@/components/ui/skeleton.tsx'
+import {
+  Table,
+  TableBody,
+  TableCaption,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table.tsx'
 import { apiErrorMessage } from '../lib/api.ts'
 import type { SessionUser } from '../lib/auth-client.ts'
 
@@ -9,6 +18,9 @@ import type { SessionUser } from '../lib/auth-client.ts'
 type UserListItem = Pick<SessionUser, 'id' | 'name' | 'email' | 'role'> & { createdAt: string }
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
+
+/** Placeholder rows while the list loads; varied name widths so it reads as a list, not a block. */
+const skeletonRows = ['w-32', 'w-24', 'w-40', 'w-28', 'w-36']
 
 export function UsersPage() {
   const users = useQuery({
@@ -23,17 +35,16 @@ export function UsersPage() {
     <div className="space-y-4">
       <h1 className="text-2xl font-semibold">Users</h1>
 
-      {users.isPending && <p className="text-sm text-muted-foreground">Loading users…</p>}
-
       {users.isError && (
         <p role="alert" className="text-sm text-destructive">
           Couldn't load users: {apiErrorMessage(users.error)}
         </p>
       )}
 
-      {users.isSuccess && (
+      {!users.isError && (
         <div className="rounded-md border">
-          <Table>
+          <Table aria-busy={users.isPending}>
+            {users.isPending && <TableCaption className="sr-only">Loading users…</TableCaption>}
             <TableHeader>
               <TableRow>
                 <TableHead>Name</TableHead>
@@ -43,7 +54,24 @@ export function UsersPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {users.data.length === 0 ? (
+              {users.isPending ? (
+                skeletonRows.map((width, i) => (
+                  <TableRow key={i}>
+                    <TableCell>
+                      <Skeleton className={`h-4 ${width}`} />
+                    </TableCell>
+                    <TableCell>
+                      <Skeleton className="h-4 w-48" />
+                    </TableCell>
+                    <TableCell>
+                      <Skeleton className="h-5 w-14 rounded-4xl" />
+                    </TableCell>
+                    <TableCell>
+                      <Skeleton className="h-4 w-24" />
+                    </TableCell>
+                  </TableRow>
+                ))
+              ) : users.data.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={4} className="h-24 text-center text-muted-foreground">
                     No users yet.

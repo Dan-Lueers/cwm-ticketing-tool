@@ -133,7 +133,9 @@ exception is Better Auth (sign-in, sign-out, session): use `authClient`, not axi
   `['tickets', id]`. Use the same key wherever the same data is read.
 - After a mutation succeeds, invalidate the queries it changed (`queryClient.invalidateQueries({ queryKey: ['users'] })`)
   instead of updating state by hand.
-- Render all three states from the query: `isPending` (loading text), `isError` (message from
+- Render all three states from the query: `isPending` (a `Skeleton` from `@/components/ui/skeleton.tsx` shaped like
+  the content, never a "Loading…" message; keep headings and table headers visible, mark the region `aria-busy`
+  and add a `sr-only` loading label), `isError` (message from
   `apiErrorMessage(query.error)`, `role="alert"`, `text-destructive`), and `isSuccess`, including an empty state.
 - Retries: the shared client retries network errors and 5xx at most twice and never retries 4xx (401/403/404 won't
   change). Don't override this per query without a reason.
