@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { NavLink, useNavigate } from 'react-router'
 import { Button } from '@/components/ui/button.tsx'
 import { authClient, type SessionUser } from '../lib/auth-client.ts'
+import { queryClient } from '../lib/query-client.ts'
 
 export function NavBar({ user }: { user: SessionUser }) {
   const navigate = useNavigate()
@@ -11,6 +12,8 @@ export function NavBar({ user }: { user: SessionUser }) {
     setSigningOut(true)
     try {
       await authClient.signOut()
+      // Drop cached API data (e.g. the user list) so the next person on this browser can't see it.
+      queryClient.clear()
       navigate('/login', { replace: true })
     } finally {
       setSigningOut(false)

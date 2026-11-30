@@ -31,6 +31,8 @@ TypeScript 7), so training data is often out of date.
 | Zod 4 | `/colinhacks/zod` |
 | shadcn/ui (Base UI, `base-nova` style) | `/shadcn-ui/ui` |
 | Playwright (`@playwright/test`) | `/microsoft/playwright` |
+| Axios (client API calls) | `/axios/axios` |
+| TanStack Query (`@tanstack/react-query` 5) | `/tanstack/query` |
 
 Add libraries to this table as they're introduced (pg-boss, Anthropic SDK, ...).
 
@@ -94,8 +96,10 @@ database, own ports) is in `.claude/agents/e2e-test-writer.md`.
   it. Tests start their own instance on a random port.
 - **Express 5** forwards errors from async handlers to the error middleware automatically; no try/catch wrappers.
   API errors are JSON (`{ error: string }`).
-- **API calls from the client use relative `/api/...` paths.** Vite proxies them in development; in production
-  Express serves the client, so it's the same origin. Don't add CORS (cookie sessions make permissive CORS unsafe).
+- **Client data fetching: TanStack Query + axios**, never `fetch` or `useEffect` + `useState`. Details in
+  "Client data fetching" below.
+- **API paths are relative** (`/api/...`). Vite proxies them in development; in production Express serves the
+  client, so it's the same origin. Don't add CORS (cookie sessions make permissive CORS unsafe).
 - **Database:** local PostgreSQL, database `ticketing-tool`, URL in `server/.env` (`DATABASE_URL`). Versioned
   migrations from the first table (Prisma Migrate). Never `prisma db push`, never create tables at runtime, and never
   edit an applied migration. See tech-stack.md → Database.
@@ -114,6 +118,41 @@ database, own ports) is in `.claude/agents/e2e-test-writer.md`.
   never hard-coded palette classes like `bg-blue-600` or `text-gray-700`; those bypass the theme and dark mode. The
   theme's CSS variables live in `client/src/index.css`.
 - TypeScript is strict on both sides. Imports use explicit `.ts`/`.tsx` extensions.
+
+## Client data fetching
+
+Every call to our own API goes through TanStack Query, and every HTTP request inside it is made with axios. The
+exception is Better Auth (sign-in, sign-out, session): use `authClient`, not axios. Example: `client/src/pages/UsersPage.tsx`.
+
+**TanStack Query** (`@tanstack/react-query` 5)
+- Reads use `useQuery`; writes (create, update, delete) use `useMutation`. Never load server data with
+  `useEffect` + `useState`.
+- One shared client: `queryClient` from `client/src/lib/query-client.ts`, provided in `client/src/main.tsx`. Don't
+  create another `QueryClient`.
+- Query keys are arrays starting with the resource name, plus any parameters: `['users']`, `['tickets', { status }]`,
+  `['tickets', id]`. Use the same key wherever the same data is read.
+- After a mutation succeeds, invalidate the queries it changed (`queryClient.invalidateQueries({ queryKey: ['users'] })`)
+  instead of updating state by hand.
+- Render all three states from the query: `isPending` (loading text), `isError` (message from
+  `apiErrorMessage(query.error)`, `role="alert"`, `text-destructive`), and `isSuccess`, including an empty state.
+- Retries: the shared client retries network errors and 5xx at most twice and never retries 4xx (401/403/404 won't
+  change). Don't override this per query without a reason.
+- The cache is cleared on sign-out (`queryClient.clear()` in `NavBar.tsx`) so the next user on the browser can't see
+  the previous user's data. Any other sign-out path must do the same.
+
+**Axios**
+- Call axios only inside a `queryFn` or `mutationFn`, not directly in components or effects.
+- Use the default `axios` import with relative paths (`axios.get('/api/users')`); no `baseURL`, no
+  `withCredentials` (same origin, cookies are sent anyway).
+- Type the response (`axios.get<{ users: UserListItem[] }>(...)`) and return just the data the component needs.
+- In a `queryFn`, pass TanStack Query's `signal` to axios (`({ signal }) => axios.get(url, { signal })`), so leaving
+  the page cancels the request.
+- Axios rejects non-2xx responses; only use `validateStatus` when a non-2xx status still carries an answer (the
+  health check's 503).
+- Show errors with `apiErrorMessage(err)` from `client/src/lib/api.ts`. It returns the server's `{ error }` message,
+  or axios's own message (e.g. "Network Error").
+- Response types are written in the client by hand from the server's types (e.g. `UserListItem` in
+  `server/src/users/users.ts`); dates arrive as ISO strings, not `Date`.
 
 ## Authentication
 

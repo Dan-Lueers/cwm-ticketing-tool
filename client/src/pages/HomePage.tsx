@@ -1,34 +1,34 @@
-import { useEffect, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import axios from 'axios'
+import { apiErrorMessage } from '../lib/api.ts'
 import { authClient } from '../lib/auth-client.ts'
 
 type Health = { status: string; database: string }
 
 export function HomePage() {
   const { data: session } = authClient.useSession()
-  const [health, setHealth] = useState<Health | null>(null)
-  const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    fetch('/api/health')
-      .then(async (res) => {
-        // A 503 still carries a JSON body describing what's down.
-        if (!res.ok && res.status !== 503) throw new Error(`HTTP ${res.status}`)
-        return (await res.json()) as Health
+  const health = useQuery({
+    queryKey: ['health'],
+    queryFn: async ({ signal }) => {
+      // A 503 still carries a JSON body describing what's down, so it counts as an answer, not an error.
+      const { data } = await axios.get<Health>('/api/health', {
+        signal,
+        validateStatus: (status) => status < 300 || status === 503,
       })
-      .then(setHealth)
-      .catch((err: Error) => setError(err.message))
-  }, [])
+      return data
+    },
+  })
 
   return (
     <div className="space-y-4">
       <h1 className="text-2xl font-semibold">Welcome, {session?.user.name}</h1>
       <div className="text-sm text-muted-foreground">
-        {error ? (
-          <p>API: unreachable ({error})</p>
-        ) : health ? (
+        {health.isError ? (
+          <p>API: unreachable ({apiErrorMessage(health.error)})</p>
+        ) : health.data ? (
           <>
-            <p>API: {health.status}</p>
-            <p>Database: {health.database}</p>
+            <p>API: {health.data.status}</p>
+            <p>Database: {health.data.database}</p>
           </>
         ) : (
           <p>Checking…</p>

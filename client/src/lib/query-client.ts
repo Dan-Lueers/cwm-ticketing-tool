@@ -1,0 +1,19 @@
+import { QueryClient } from '@tanstack/react-query'
+import axios from 'axios'
+
+/**
+ * The app's TanStack Query client (client-only app, so one instance for the page is fine).
+ * Cleared on sign-out (NavBar.tsx) so the next user on this browser never sees the previous user's data.
+ */
+export const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      // Retrying a 4xx (401, 403, 404, validation) gives the same answer; only retry network errors and 5xx.
+      retry: (failureCount, error) => {
+        const status = axios.isAxiosError(error) ? error.response?.status : undefined
+        if (status !== undefined && status < 500) return false
+        return failureCount < 2
+      },
+    },
+  },
+})
