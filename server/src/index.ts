@@ -2,7 +2,7 @@ import { toNodeHandler } from 'better-auth/node'
 import { createApp } from './app.ts'
 import { auth } from './auth/auth.ts'
 import { checkDatabase, prisma } from './db/prisma.ts'
-import { listUsers } from './users/users.ts'
+import { createUser, listUsers } from './users/users.ts'
 
 const port = Number(process.env.PORT ?? 3000)
 
@@ -11,6 +11,7 @@ const server = createApp({
   authHandler: toNodeHandler(auth),
   getSession: (headers) => auth.api.getSession({ headers }),
   listUsers,
+  createUser,
 }).listen(port, () => {
   console.log(`Server listening on http://localhost:${port}`)
 })

@@ -47,10 +47,10 @@ Add libraries to this table as they're introduced (pg-boss, Anthropic SDK, ...).
 |---|---|
 | `bun install` | Install dependencies for all workspaces |
 | `bun run dev` | Start client (http://localhost:5173) and server (http://localhost:3000) with reload |
-| `bun run test` | Server tests, then client component tests (`bun test` in each) |
-| `bun run test:client` | Client component tests only (`cd client && bun run test:watch` reruns them on save) |
+| `bun run test` | `core` tests, then server tests, then client component tests (`bun test` in each) |
+| `bun run test:client` | Client component tests only (more options: "Component tests" below) |
 | `bun run test:e2e` | End-to-end tests (Playwright) against the test database |
-| `bun run typecheck` | Type-check the server and e2e, and build the client |
+| `bun run typecheck` | Type-check `core`, the server and e2e, and build the client |
 | `bun run lint` | Lint the client (oxlint) |
 | `bun run build` | Build the client into `client/dist` |
 
@@ -68,6 +68,7 @@ Database commands (run from `server/`):
 ## Layout
 
 ```
+core/     Code shared by client and server: Zod schemas (TypeScript source, no build step)
 client/   React + TypeScript (Vite)
 server/   Express 5 + TypeScript, run directly by Bun (no build step)
 e2e/      Playwright end-to-end tests (tests in e2e/tests/)
@@ -150,10 +151,43 @@ anywhere else runs without a DOM. After changing tests, also run `bun run typech
 retry rule) and confirm it fails, then restore the code and confirm it passes. A test that can't fail proves
 nothing.
 
+## Shared Zod schemas (`core/`)
+
+Validation rules for data the client sends to the API are defined **once**, as Zod schemas in the `core` workspace
+package, and imported by both sides. Never copy a schema into the client or server. Example: `createUserSchema` in
+`core/src/users.ts`, used by `POST /api/users` (`server/src/app.ts`) and `CreateUserDialog.tsx`.
+
+**Defining a schema**
+- One file per resource in `core/src/` (`users.ts`, later `tickets.ts`, ...), imported as `core/<file>` without
+  extension (`import { createUserSchema } from 'core/users'`); `core/package.json` maps `./*` to `./src/*.ts`.
+- Name schemas after the request: `createUserSchema`, `updateUserSchema`. Export the type next to it with
+  `z.infer` (`export type CreateUserInput = z.infer<typeof createUserSchema>`) and use that type on both sides
+  instead of writing it again.
+- Write the user-facing message on every rule (`.min(3, 'Name must be at least 3 characters')`). The form shows it
+  under the field, and the API returns the same text as `{ error }`.
+- Normalise in the schema (`.trim()`, `.toLowerCase()` for emails), so client and server store the same value.
+- `core` is plain TypeScript run by both Vite and Bun: only import `zod` (and other files in `core`). Nothing from
+  Prisma, Express, Better Auth, React or the DOM, and no server secrets, since it ships in the client bundle.
+- Test the rules in `core/src/<file>.test.ts` (`bun test`): accepted boundaries, each rejected value with its
+  message, and the normalisation.
+
+**Server**
+- Validate the request body with `schema.safeParse(req.body)` in the route; on failure answer
+  `400 { error: parsed.error.issues[0]?.message }` and don't call the handler's dependency. Pass `parsed.data` on
+  (trimmed, normalised, unknown fields such as `role` dropped), never `req.body`.
+- Rules that need the database (unique email, ...) stay on the server, not in the schema; answer them with their
+  own status (409).
+
+**Client**
+- Forms use the same schema with React Hook Form: `useForm<CreateUserInput>({ resolver: zodResolver(createUserSchema) })`.
+  The submit handler gets the parsed (trimmed, normalised) values; send those to the API.
+- Server-only errors (409, network) come back through the mutation and are shown with `apiErrorMessage`.
+
 ## Conventions
 
 - **Bun, not npm/node.** Use `bun add`, `bun run`, `bun test`. One lockfile (`bun.lock`) at the root; add
-  dependencies from inside the workspace folder (`cd server && bun add ...`).
+  dependencies from inside the workspace folder (`cd server && bun add ...`). Workspaces: `core`, `client`,
+  `server`, `e2e`; client and server depend on `core` with `"core": "workspace:*"`.
 - **Tests use `bun test`** (`import { test, expect } from 'bun:test'`), not Vitest or Jest. Test files sit next to the
   code as `*.test.ts`.
 - **Client component tests** use React Testing Library under `bun test`; see "Component tests" above.

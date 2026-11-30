@@ -1,5 +1,5 @@
 import { afterEach, expect, spyOn, test } from 'bun:test'
-import { screen, within } from '@testing-library/react'
+import { fireEvent, screen, waitForElementToBeRemoved, within } from '@testing-library/react'
 import axios, { AxiosError, AxiosHeaders, type AxiosResponse } from 'axios'
 import { renderWithQueryClient } from '../../test/render.tsx'
 import { UsersPage } from './UsersPage.tsx'
@@ -27,33 +27,24 @@ function httpError(status: number, data: unknown) {
 
 const renderPage = () => renderWithQueryClient(<UsersPage />)
 
-const formatDate = (iso: string) => new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(iso))
-
 afterEach(() => {
   ;(axios.get as unknown as { mockRestore?: () => void }).mockRestore?.()
+  ;(axios.post as unknown as { mockRestore?: () => void }).mockRestore?.()
 })
 
-test('shows a skeleton table while the users load', () => {
+// The table's own rendering (skeleton rows, cells, badges, empty state) is tested in UsersTable.test.tsx; these
+// tests check that the page fetches the list and hands each query state to it.
+
+test('shows the heading, the "New user" button and a loading table while the users load', () => {
   mockGet(() => new Promise(() => {})) // never answers
 
   renderPage()
 
   expect(screen.getByRole('heading', { name: 'Users' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'New user' })).toBeInTheDocument()
   const table = screen.getByRole('table')
   expect(table).toHaveAttribute('aria-busy', 'true')
   expect(within(table).getByText('Loading users…')).toBeInTheDocument()
-  // Column headers stay visible; the body holds placeholder rows, no user data.
-  expect(within(table).getAllByRole('columnheader').map((th) => th.textContent)).toEqual([
-    'Name',
-    'Email',
-    'Role',
-    'Created',
-  ])
-  expect(within(table).getAllByRole('row')).toHaveLength(1 + 5)
-  // Every cell of the 5 placeholder rows holds a skeleton (shadcn's Skeleton renders data-slot="skeleton").
-  expect(table.querySelector("[data-slot='skeleton']")).toBeInTheDocument()
-  expect(table.querySelectorAll("tbody [data-slot='skeleton']")).toHaveLength(5 * 4)
-  expect(screen.queryByText('ada@example.com')).not.toBeInTheDocument()
 })
 
 test('requests GET /api/users and passes the cancel signal', async () => {
@@ -66,7 +57,7 @@ test('requests GET /api/users and passes the cancel signal', async () => {
   expect(get).toHaveBeenCalledWith('/api/users', { signal: expect.any(AbortSignal) })
 })
 
-test('lists every user with name, email, role badge and created date, in server order', async () => {
+test('shows the loaded users in the table, in server order', async () => {
   mockGet(ok({ users }))
 
   renderPage()
@@ -74,25 +65,16 @@ test('lists every user with name, email, role badge and created date, in server 
   await screen.findByText('Ada Admin')
   const table = screen.getByRole('table')
   expect(table).toHaveAttribute('aria-busy', 'false')
-  expect(screen.queryByText('Loading users…')).not.toBeInTheDocument()
-  expect(document.querySelector("[data-slot='skeleton']")).not.toBeInTheDocument()
-
   const [, ...rows] = within(table).getAllByRole('row')
-  expect(rows.map((row) => within(row).getAllByRole('cell').map((cell) => cell.textContent))).toEqual([
-    ['Ada Admin', 'ada@example.com', 'Admin', formatDate(users[0]!.createdAt)],
-    ['Bob Agent', 'bob@example.com', 'Agent', formatDate(users[1]!.createdAt)],
-  ])
-  expect(within(rows[0]!).getByText('Admin')).toHaveAttribute('data-slot', 'badge')
-  expect(within(rows[1]!).getByText('Agent')).toHaveAttribute('data-slot', 'badge')
+  expect(rows.map((row) => within(row).getAllByRole('cell')[0]!.textContent)).toEqual(['Ada Admin', 'Bob Agent'])
 })
 
-test('shows an empty state when there are no users', async () => {
+test('shows the empty table when there are no users', async () => {
   mockGet(ok({ users: [] }))
 
   renderPage()
 
   expect(await screen.findByText('No users yet.')).toBeInTheDocument()
-  expect(screen.getAllByRole('row')).toHaveLength(2) // header + empty-state row
 })
 
 test("shows the server's error message and doesn't retry a 403", async () => {
@@ -122,4 +104,29 @@ test('retries a server error and shows the list once it succeeds', async () => {
   expect(await screen.findByText('Bob Agent')).toBeInTheDocument()
   expect(get).toHaveBeenCalledTimes(2)
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
+test('creating a user from the "New user" dialog reloads the list', async () => {
+  const carol = { id: 'u3', name: 'Carol Agent', email: 'carol@example.com', role: 'agent', createdAt: '2026-11-03T10:00:00.000Z' }
+  let created = false
+  const get = mockGet(() => ok({ users: created ? [...users, carol] : users })())
+  const post = spyOn(axios, 'post').mockImplementation((async () => {
+    created = true
+    return { data: { user: carol }, status: 201 }
+  }) as typeof axios.post)
+
+  renderPage()
+  await screen.findByText('Ada Admin')
+  fireEvent.click(screen.getByRole('button', { name: 'New user' }))
+  const dialog = await screen.findByRole('dialog', { name: 'New user' })
+  fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'Carol Agent' } })
+  fireEvent.change(within(dialog).getByLabelText('Email'), { target: { value: 'carol@example.com' } })
+  fireEvent.focus(within(dialog).getByLabelText('Password'))
+  fireEvent.change(within(dialog).getByLabelText('Password'), { target: { value: 'secret-password' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Create user' }))
+
+  await waitForElementToBeRemoved(() => screen.queryByRole('dialog'))
+  expect(await screen.findByText('Carol Agent')).toBeInTheDocument()
+  expect(post).toHaveBeenCalledTimes(1)
+  expect(get).toHaveBeenCalledTimes(2)
 })

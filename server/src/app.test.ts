@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net'
 import { createApp, type AppDependencies } from './app.ts'
 import type { Session } from './auth/auth.ts'
 import { Role } from './generated/prisma/enums.ts'
+import { EmailTakenError } from './users/errors.ts'
 
 let server: Server | undefined
 
@@ -25,6 +26,9 @@ async function start(deps: Partial<AppDependencies> = {}) {
     },
     getSession: async () => null,
     listUsers: async () => sampleUsers,
+    createUser: async () => {
+      throw new Error("createUser not stubbed")
+    },
     ...deps,
   })
   server = app.listen(0)
@@ -124,4 +128,98 @@ test('GET /api/users returns JSON 500 when listing fails', async () => {
   const res = await fetch(`${baseUrl}/api/users`)
   expect(res.status).toBe(500)
   expect(await res.json()).toEqual({ error: 'Internal server error' })
+})
+
+const validInput = { name: 'Carol Agent', email: 'carol@example.com', password: 'secret-password' }
+
+/** POSTs `body` as JSON to /api/users. */
+function postUser(baseUrl: string, body: unknown) {
+  return fetch(`${baseUrl}/api/users`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
+/** A fake `createUser` that records its input and returns the new user. */
+function recordingCreateUser() {
+  const calls: unknown[] = []
+  const createUser: AppDependencies['createUser'] = async (input) => {
+    calls.push(input)
+    return { id: 'u3', name: input.name, email: input.email, role: Role.agent, createdAt: new Date('2026-11-03T10:00:00Z') }
+  }
+  return { calls, createUser }
+}
+
+test('POST /api/users returns 401 without a session', async () => {
+  const { calls, createUser } = recordingCreateUser()
+  const baseUrl = await start({ createUser })
+  const res = await postUser(baseUrl, validInput)
+  expect(res.status).toBe(401)
+  expect(calls).toHaveLength(0)
+})
+
+test('POST /api/users returns 403 for agents', async () => {
+  const { calls, createUser } = recordingCreateUser()
+  const baseUrl = await start({ getSession: signedInAs(Role.agent), createUser })
+  const res = await postUser(baseUrl, validInput)
+  expect(res.status).toBe(403)
+  expect(await res.json()).toEqual({ error: 'Forbidden' })
+  expect(calls).toHaveLength(0)
+})
+
+test('POST /api/users creates the user for admins (trimmed name, lowercased email) and returns 201', async () => {
+  const { calls, createUser } = recordingCreateUser()
+  const baseUrl = await start({ getSession: signedInAs(Role.admin), createUser })
+  const res = await postUser(baseUrl, { ...validInput, name: '  Carol Agent ', email: ' Carol@Example.com ' })
+  expect(res.status).toBe(201)
+  expect(await res.json()).toEqual({
+    user: { id: 'u3', name: 'Carol Agent', email: 'carol@example.com', role: 'agent', createdAt: '2026-11-03T10:00:00.000Z' },
+  })
+  expect(calls).toEqual([validInput])
+})
+
+test('POST /api/users ignores a role in the body', async () => {
+  const { calls, createUser } = recordingCreateUser()
+  const baseUrl = await start({ getSession: signedInAs(Role.admin), createUser })
+  const res = await postUser(baseUrl, { ...validInput, role: 'admin' })
+  expect(res.status).toBe(201)
+  expect(calls).toEqual([validInput])
+})
+
+for (const [field, value, message] of [
+  ['name', 'Al', 'Name must be at least 3 characters'],
+  ['name', '   Al   ', 'Name must be at least 3 characters'],
+  ['email', 'not-an-email', 'Enter a valid email address'],
+  ['password', '1234567', 'Password must be at least 8 characters'],
+  ['password', 'x'.repeat(129), 'Password must be at most 128 characters'],
+] as const) {
+  test(`POST /api/users returns 400 for ${field} ${JSON.stringify(value.slice(0, 20))}`, async () => {
+    const { calls, createUser } = recordingCreateUser()
+    const baseUrl = await start({ getSession: signedInAs(Role.admin), createUser })
+    const res = await postUser(baseUrl, { ...validInput, [field]: value })
+    expect(res.status).toBe(400)
+    expect(await res.json()).toEqual({ error: message })
+    expect(calls).toHaveLength(0)
+  })
+}
+
+test('POST /api/users returns 400 for a missing body', async () => {
+  const { calls, createUser } = recordingCreateUser()
+  const baseUrl = await start({ getSession: signedInAs(Role.admin), createUser })
+  const res = await fetch(`${baseUrl}/api/users`, { method: 'POST' })
+  expect(res.status).toBe(400)
+  expect(calls).toHaveLength(0)
+})
+
+test('POST /api/users returns 409 when the email is taken', async () => {
+  const baseUrl = await start({
+    getSession: signedInAs(Role.admin),
+    createUser: async () => {
+      throw new EmailTakenError()
+    },
+  })
+  const res = await postUser(baseUrl, validInput)
+  expect(res.status).toBe(409)
+  expect(await res.json()).toEqual({ error: 'A user with this email already exists' })
 })

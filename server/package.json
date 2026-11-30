@@ -17,6 +17,7 @@
     "db:studio": "bun --env-file=.env --bun prisma studio"
   },
   "dependencies": {
+    "core": "workspace:*",
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
     "better-auth": "^1.7.28",

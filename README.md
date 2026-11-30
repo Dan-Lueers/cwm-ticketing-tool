@@ -28,6 +28,7 @@ bun run dev
 
 ## Layout
 ```
+core/     Shared Zod schemas (client and server)
 client/   React + TypeScript (Vite)
 server/   Express + TypeScript (Bun)
 ```

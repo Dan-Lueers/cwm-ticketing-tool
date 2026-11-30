@@ -23,6 +23,7 @@ beforeAll(async () => {
     authHandler: toNodeHandler(auth),
     getSession: (headers) => auth.api.getSession({ headers }),
     listUsers: async () => [],
+    createUser: async () => { throw new Error("not used") },
   })
   server = app.listen(0)
   await new Promise<void>((resolve) => server.once('listening', resolve))

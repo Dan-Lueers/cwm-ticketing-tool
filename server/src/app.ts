@@ -1,6 +1,8 @@
 import express, { type ErrorRequestHandler, type RequestHandler } from 'express'
 import { requireAdmin } from './auth/require-admin.ts'
 import { requireAuth, type GetSession } from './auth/require-auth.ts'
+import { createUserSchema, type CreateUserInput } from 'core/users'
+import { EmailTakenError } from './users/errors.ts'
 import type { UserListItem } from './users/users.ts'
 
 export type AppDependencies = {
@@ -12,9 +14,11 @@ export type AppDependencies = {
   getSession: GetSession
   /** All users for the admin's user list (`listUsers` from src/users/users.ts). */
   listUsers: () => Promise<UserListItem[]>
+  /** Creates an agent (`createUser` from src/users/users.ts); throws `EmailTakenError` for a used email. */
+  createUser: (input: CreateUserInput) => Promise<UserListItem>
 }
 
-export function createApp({ checkDatabase, authHandler, getSession, listUsers }: AppDependencies) {
+export function createApp({ checkDatabase, authHandler, getSession, listUsers, createUser }: AppDependencies) {
   const app = express()
 
   // Better Auth reads the raw request body, so it must be mounted before express.json().
@@ -40,6 +44,21 @@ export function createApp({ checkDatabase, authHandler, getSession, listUsers }:
   // Admin only: 401 without a session, 403 for agents.
   app.get('/api/users', requireAuth(getSession), requireAdmin, async (_req, res) => {
     res.json({ users: await listUsers() })
+  })
+
+  // Admin only: creates an agent. 400 for invalid input, 409 if the email is taken.
+  app.post('/api/users', requireAuth(getSession), requireAdmin, async (req, res) => {
+    const parsed = createUserSchema.safeParse(req.body)
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid input' })
+      return
+    }
+    try {
+      res.status(201).json({ user: await createUser(parsed.data) })
+    } catch (err) {
+      if (!(err instanceof EmailTakenError)) throw err
+      res.status(409).json({ error: err.message })
+    }
   })
 
   // Unknown API routes return JSON instead of Express's default HTML page.

@@ -1,0 +1,8 @@
+// Errors from user management. Kept apart from users.ts so the routes (and their tests) don't load the auth config.
+
+/** Thrown by `createUser` when a user with that email already exists. */
+export class EmailTakenError extends Error {
+  constructor() {
+    super('A user with this email already exists')
+  }
+}
