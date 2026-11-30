@@ -1,0 +1,3 @@
+[test]
+# happy-dom must register the browser globals before Testing Library loads, so it comes first.
+preload = ["./test/happydom.ts", "./test/testing-library.ts"]

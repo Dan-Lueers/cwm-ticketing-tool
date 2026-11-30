@@ -1,0 +1,11 @@
+{
+  // Component tests (src/**/*.test.tsx, run by `bun test`) and their setup in test/.
+  // Kept apart from tsconfig.app.json so app code can't use Bun's types.
+  "extends": "./tsconfig.app.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.test.tsbuildinfo",
+    "types": ["bun", "vite/client"]
+  },
+  "include": ["src/**/*.test.ts", "src/**/*.test.tsx", "test"],
+  "exclude": []
+}

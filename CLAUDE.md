@@ -32,6 +32,8 @@ TypeScript 7), so training data is often out of date.
 | shadcn/ui (Base UI, `base-nova` style) | `/shadcn-ui/ui` |
 | Playwright (`@playwright/test`) | `/microsoft/playwright` |
 | Axios (client API calls) | `/axios/axios` |
+| React Testing Library (component tests) | `/testing-library/react-testing-library` |
+| jest-dom matchers (v8) | `/testing-library/jest-dom` |
 | TanStack Query (`@tanstack/react-query` 5) | `/tanstack/query` |
 
 Add libraries to this table as they're introduced (pg-boss, Anthropic SDK, ...).
@@ -45,7 +47,8 @@ Add libraries to this table as they're introduced (pg-boss, Anthropic SDK, ...).
 |---|---|
 | `bun install` | Install dependencies for all workspaces |
 | `bun run dev` | Start client (http://localhost:5173) and server (http://localhost:3000) with reload |
-| `bun run test` | Server tests (`bun test`) |
+| `bun run test` | Server tests, then client component tests (`bun test` in each) |
+| `bun run test:client` | Client component tests only (`cd client && bun run test:watch` reruns them on save) |
 | `bun run test:e2e` | End-to-end tests (Playwright) against the test database |
 | `bun run typecheck` | Type-check the server and e2e, and build the client |
 | `bun run lint` | Lint the client (oxlint) |
@@ -86,12 +89,74 @@ database, own ports) is in `.claude/agents/e2e-test-writer.md`.
   pieces (endpoints, accessible names, mocks) as a list. Fix those in the app, then have it remove the `fixme` and
   rerun.
 
+## Component tests (React Testing Library)
+
+Client components are tested with React Testing Library under `bun test`, in a happy-dom browser environment,
+without a server or database. Write these in the main session (unlike e2e tests). Reference example:
+`client/src/pages/UsersPage.test.tsx`.
+
+**When:** for every page or component that fetches data or has logic (states, conditional rendering, forms), in the
+same change that adds or alters it. Pure layout wrappers don't need one. Cross-page flows, real sessions and role
+redirects are e2e territory, not component tests.
+
+**Running**
+
+| Command | Where | What it does |
+|---|---|---|
+| `bun run test:client` | repo root | All component tests, once |
+| `bun run test` | repo root | Server tests, then component tests |
+| `bun run test` | `client/` | All component tests, once |
+| `bun run test:watch` | `client/` | Reruns on every save (long-running; run it in the background or leave it to the user) |
+| `bun test src/pages/UsersPage.test.tsx` | `client/` | One file; add `-t "<name part>"` for matching tests only |
+
+Always run tests from `client/` (or via the scripts): `client/bunfig.toml` holds the preloads, and `bun test` from
+anywhere else runs without a DOM. After changing tests, also run `bun run typecheck` (it type-checks the tests via
+`client/tsconfig.test.json`) and `bun run lint`.
+
+**Setup (already in place, don't duplicate)**
+- `client/bunfig.toml` preloads `client/test/happydom.ts` (browser globals) and then
+  `client/test/testing-library.ts` (jest-dom matchers like `toBeInTheDocument`, `cleanup()` after each test).
+  happy-dom must stay first.
+- `client/test/matchers.d.ts` types the jest-dom matchers for `bun:test`.
+- `client/tsconfig.test.json` is the only client config with Bun's types; `tsconfig.app.json` excludes
+  `*.test.ts(x)`, so test-only APIs can't leak into app code.
+- Shared test helpers go in `client/test/` (not `src/`, which is the app build), e.g. `client/test/render.tsx`.
+
+**Writing tests**
+- File: `*.test.tsx` next to the component; imports from `bun:test` (`test`, `expect`, `spyOn`, `afterEach`), never
+  Vitest or Jest.
+- Render with `renderWithQueryClient(<Component />)` from `client/test/render.tsx`: a fresh query client per test
+  with the app's real defaults (retry rules from `createQueryClient()`) and no delay between retries. It returns
+  Testing Library's render result plus `queryClient`. Components that use routing also need a `MemoryRouter`
+  around them; extend the helper rather than wrapping by hand in each file.
+- Fake the server, never hit a real one: `spyOn(axios, 'get')` (or `post`/`patch`) with `mockImplementation`, and
+  restore it in `afterEach`. Resolve with `{ data, status }`; reject with an `AxiosError` carrying a `response`
+  (`status`, `data: { error }`) to mimic an API error, or `new AxiosError('Network Error', AxiosError.ERR_NETWORK)`
+  for an unreachable server. A promise that never settles keeps a query loading.
+- Assert the request too: URL, body, and that the `signal` is passed (`expect.any(AbortSignal)`).
+- Query like a user: `getByRole` / `findByRole` (with `name`), `getByText`, `within(row)`. Use `findBy...` (async)
+  for anything that appears after data loads, and `queryBy...` with `.not.toBeInTheDocument()` for absence.
+  - Exception: skeletons have no role or text, so check them with
+    `container.querySelectorAll("[data-slot='skeleton']")` (count them, and check none remain after loading).
+- Cover every state the component renders: loading (skeleton, `aria-busy`, the `sr-only` label), success (actual
+  values, in order), empty, and errors (server `{ error }` message in the `role="alert"`, network error). For data
+  pages, also check the retry rules: a 4xx is requested once, a 5xx is retried.
+- For user interaction use `fireEvent` from `@testing-library/react` (add `@testing-library/user-event` when forms
+  arrive, and note it in the Context7 table).
+- Dates and numbers: build the expected string with the same `Intl` formatter as the component, not a hard-coded
+  locale string.
+
+**Checking a test is real:** after writing one, break the behaviour it covers (e.g. remove the skeleton, change the
+retry rule) and confirm it fails, then restore the code and confirm it passes. A test that can't fail proves
+nothing.
+
 ## Conventions
 
 - **Bun, not npm/node.** Use `bun add`, `bun run`, `bun test`. One lockfile (`bun.lock`) at the root; add
   dependencies from inside the workspace folder (`cd server && bun add ...`).
 - **Tests use `bun test`** (`import { test, expect } from 'bun:test'`), not Vitest or Jest. Test files sit next to the
   code as `*.test.ts`.
+- **Client component tests** use React Testing Library under `bun test`; see "Component tests" above.
 - **Server structure:** `server/src/app.ts` builds the Express app (`createApp()`); `server/src/index.ts` only starts
   it. Tests start their own instance on a random port.
 - **Express 5** forwards errors from async handlers to the error middleware automatically; no try/catch wrappers.
