@@ -68,7 +68,7 @@ Database commands (run from `server/`):
 ## Layout
 
 ```
-core/     Code shared by client and server: Zod schemas (TypeScript source, no build step)
+core/     Code shared by client and server: Zod schemas, the Role enum (TypeScript source, no build step)
 client/   React + TypeScript (Vite)
 server/   Express 5 + TypeScript, run directly by Bun (no build step)
 e2e/      Playwright end-to-end tests (tests in e2e/tests/)
@@ -187,9 +187,11 @@ package, and imported by both sides. Never copy a schema into the client or serv
 - Forms use the same schema with React Hook Form: `useForm<CreateUserInput>({ resolver: zodResolver(createUserSchema) })`.
   When input and output types differ, pass both: `useForm<UpdateUserFormValues, unknown, UpdateUserInput>(...)`.
 - Creating and editing share one dialog: `UserFormDialog` (`client/src/components/UserFormDialog.tsx`), with the
-  fields in `UserFormFields`. The page renders it once and owns a single state, `{ open, user? }` (no `user` =
-  create); the "New user" and row edit buttons only set that state. Closing changes only `open`, so the content
-  stays right while it animates out. Follow this for other create/edit dialogs: one dialog per page, not one per row.
+  fields in `UserFormFields`. Deleting asks for confirmation in `DeleteUserDialog` (an alert dialog: no closing on
+  an outside click). `UsersPage` renders each dialog once and drives both with a single state,
+  `{ open, action: 'create' | 'edit' | 'delete', user? }`; the "New user" and row buttons only set that state.
+  Closing changes only `open`, so the content stays right while it animates out. Follow this for other pages: one
+  dialog of each kind per page, not one per row, and one state for all of them.
   The submit handler gets the parsed (trimmed, normalised) values; send those to the API.
 - Server-only errors (409, network) come back through the mutation and are shown with `apiErrorMessage`.
 
@@ -281,9 +283,16 @@ Better Auth with email/password, sessions stored in PostgreSQL. Design and reaso
   `getSession`. `server/src/auth/auth.test.ts` signs in for real against the database.
 - **No public sign-up** (`disableSignUp: true`). Users are created on the server with `ensureUser()` from
   `server/src/db/seed.ts` (the seed, tests, later user management), never via `auth.api.signUpEmail`.
-- **Roles:** `admin` / `agent`, the Prisma enum `Role` in `user.role` (default `agent`). Use `Role.admin` /
-  `Role.agent` from `src/generated/prisma/enums.ts`, never string literals. The field has `input: false`, so only
-  server code can set it, never a request body.
+- **Roles:** `admin` / `agent`, the Prisma enum `Role` in `user.role` (default `agent`). The field has
+  `input: false`, so only server code can set it, never a request body.
+- **Never write a role as a string** (`'admin'`, `'agent'`), in app code or tests, on either side. Compare and set
+  roles with the `Role` enum (`user.role === Role.admin`, fixtures with `role: Role.agent`):
+  - Server: `import { Role } from '../generated/prisma/enums.ts'` (generated from `enum Role` in `schema.prisma`,
+    the source of truth).
+  - Client: `import { Role } from 'core/roles'`. The client can't import Prisma's generated code, so `core/src/roles.ts`
+    repeats the enum in the same shape (a const object plus a type of the same name). `server/src/roles.test.ts`
+    fails if the two differ: when adding a role, add it to `schema.prisma` (plus a migration), `core/src/roles.ts`,
+    and the `type` list in `client/src/lib/auth-client.ts`.
 - **Auth tables are Prisma migrations too.** After changing the auth config (fields, plugins), run `bunx auth
   generate`, keep `role Role` (it writes `role String`), then `bun run db:migrate --name <change>`. Never
   `auth migrate`.
@@ -299,5 +308,13 @@ Better Auth with email/password, sessions stored in PostgreSQL. Design and reaso
 - Signed-in pages go inside the `<RequireAuth />` layout route in `client/src/App.tsx`, which redirects to `/login`
   without a session and renders the nav bar. `/login` redirects to `/` when already signed in.
 - Admin-only pages go inside the `<RequireAdmin />` layout route (nested in `<RequireAuth />`), which sends
-  non-admins to `/`. Admin-only nav links check `user.role === 'admin'` in `NavBar.tsx`.
+  non-admins to `/`. Admin-only nav links check `user.role === Role.admin` in `NavBar.tsx`.
 - Hiding a page in the client is not security: admin-only API routes still need a server-side role check.
+
+**Deleted users (soft delete)**
+- Deleting a user sets `user.deletedAt` (`deleteUser` in `server/src/users/users.ts`) and removes their sessions;
+  the row stays. Admins can't be deleted.
+- Every query for "current" users must filter `deletedAt: null` (the list, editing, and anything new like ticket
+  assignment). Treat a deleted user as not found (404).
+- Sign-in is refused in `databaseHooks.session.create.before` in `auth.ts`, with the same 401 as a wrong password.
+- A deleted user's email stays taken (unique index), so it can't be used for a new user.

@@ -1,10 +1,11 @@
 import { expect, test } from 'bun:test'
 import { render, screen, within } from '@testing-library/react'
+import { Role } from 'core/roles'
 import { UsersTable, type UserListItem } from './UsersTable.tsx'
 
 const users: UserListItem[] = [
-  { id: 'u1', name: 'Ada Admin', email: 'ada@example.com', role: 'admin', createdAt: '2026-11-01T10:00:00.000Z' },
-  { id: 'u2', name: 'Bob Agent', email: 'bob@example.com', role: 'agent', createdAt: '2026-11-02T10:00:00.000Z' },
+  { id: 'u1', name: 'Ada Admin', email: 'ada@example.com', role: Role.admin, createdAt: '2026-11-01T10:00:00.000Z' },
+  { id: 'u2', name: 'Bob Agent', email: 'bob@example.com', role: Role.agent, createdAt: '2026-11-02T10:00:00.000Z' },
 ]
 
 const formatDate = (iso: string) => new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(iso))

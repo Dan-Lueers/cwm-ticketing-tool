@@ -53,6 +53,7 @@ endpoint simulates incoming emails and outgoing emails are logged, so the whole 
 - [x] 2.3b `GET /api/me`: the signed-in user, 401 without a session
 - [x] 2.4 Middleware: `requireAdmin` (403 unless `req.user.role` is `admin`; `server/src/auth/require-admin.ts`)
 - [ ] 2.4b Deactivated users can't sign in and lose their sessions (after 1.3b)
+      (soft-deleted users already work this way: `databaseHooks.session.create` in `auth.ts`; reuse it)
 - [ ] 2.5 Login rate limiting: check Better Auth's built-in limit (on in production only, `rateLimit` in
       `auth.ts`) fits. On Railway, check which client-IP headers arrive (`X-Forwarded-For` replaced or appended,
       `X-Real-IP`) and set `advanced.ipAddress` so the limiter sees real client IPs, not one shared bucket
@@ -68,6 +69,8 @@ endpoint simulates incoming emails and outgoing emails are logged, so the whole 
 ## Phase 3 — User management (admin only)
 - [ ] 3.1 `GET /api/users`, `POST /api/users` (create agent), `PATCH /api/users/:id` (edit name, deactivate)
       (`GET`, `POST` and `PATCH` for name, email and password done; deactivating not yet)
+- [x] 3.1b Soft delete: `DELETE /api/users/:id` sets `user.deletedAt` (migration `add_user_deleted_at`), signs the
+      user out and blocks sign-in; admins can't be deleted; confirmation dialog on the users page
 - [ ] 3.2 Validation: unique email, password rules; admins can't deactivate themselves
       (unique email, name ≥ 3 and password 8-128 done; deactivation rule not yet)
 - [ ] 3.3 Integration tests, including agents getting 403

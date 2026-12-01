@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Link, NavLink, useNavigate } from 'react-router'
+import { Role } from 'core/roles'
 import { Button } from '@/components/ui/button.tsx'
 import { authClient, type SessionUser } from '../lib/auth-client.ts'
 import { queryClient } from '../lib/query-client.ts'
@@ -28,7 +29,7 @@ export function NavBar({ user }: { user: SessionUser }) {
             Ticketing Tool
           </Link>
           {/* Only a convenience: /users is guarded by <RequireAdmin />, and admin APIs check the role on the server. */}
-          {user.role === 'admin' && (
+          {user.role === Role.admin && (
             <NavLink
               to="/users"
               className={({ isActive }) =>

@@ -1,4 +1,5 @@
 import { betterAuth } from 'better-auth'
+import { APIError } from 'better-auth/api'
 import { prismaAdapter } from 'better-auth/adapters/prisma'
 import { prisma } from '../db/prisma.ts'
 import { Role } from '../generated/prisma/enums.ts'
@@ -30,6 +31,21 @@ export const auth = betterAuth({
       // input: false: no API request can set or change the role; only server code does (seed, user management).
       // Values come from the Prisma `Role` enum (prisma/schema.prisma), so the two can't drift apart.
       role: { type: Object.values(Role), required: true, defaultValue: Role.agent, input: false },
+    },
+  },
+  databaseHooks: {
+    session: {
+      create: {
+        // Deleted users (soft delete, `deleteUser` in src/users/users.ts) keep their password, so sign-in would
+        // succeed; refuse to create their session instead, with the same answer as a wrong password so it doesn't
+        // reveal the account exists. Their existing sessions are removed when they're deleted.
+        before: async (session) => {
+          const user = await prisma.user.findUnique({ where: { id: session.userId }, select: { deletedAt: true } })
+          if (!user || user.deletedAt) {
+            throw new APIError('UNAUTHORIZED', { code: 'INVALID_EMAIL_OR_PASSWORD', message: 'Invalid email or password' })
+          }
+        },
+      },
     },
   },
   // Keep origin and CSRF checks on in every environment. Better Auth turns both off by default when NODE_ENV is

@@ -127,4 +127,9 @@
   html {
     @apply font-sans;
     }
+  /* Tailwind 4 dropped the pointer cursor on buttons; bring it back for every enabled button. */
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    @apply cursor-pointer;
+    }
 }

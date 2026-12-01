@@ -17,9 +17,6 @@ import { apiErrorMessage } from '../lib/api.ts'
 import { UserFormFields } from './UserFormFields.tsx'
 import type { UserListItem } from './UsersTable.tsx'
 
-/** Which dialog to show: open or not, and the user to edit (none = create a new user). */
-export type UserFormDialogState = { open: boolean; user?: UserListItem }
-
 /**
  * The one dialog for creating (`POST /api/users`) and editing (`PATCH /api/users/:id`) users. The page owns the
  * state; closing keeps `user` (only `open` changes), so the content stays right during the closing animation.
@@ -28,7 +25,12 @@ export function UserFormDialog({
   open,
   user,
   onOpenChange,
-}: UserFormDialogState & { onOpenChange: (open: boolean) => void }) {
+}: {
+  open: boolean
+  /** The user to edit; without one the dialog creates a new user. */
+  user?: UserListItem
+  onOpenChange: (open: boolean) => void
+}) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>

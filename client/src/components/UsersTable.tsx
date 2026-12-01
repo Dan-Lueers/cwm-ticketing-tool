@@ -10,6 +10,7 @@ import {
   TableRow,
 } from '@/components/ui/table.tsx'
 import type { ReactNode } from 'react'
+import { Role } from 'core/roles'
 import type { SessionUser } from '../lib/auth-client.ts'
 
 /** One row of `GET /api/users` (server/src/users/users.ts → UserListItem; dates arrive as ISO strings). */
@@ -82,8 +83,8 @@ export function UsersTable({
                 <TableCell className="font-medium">{user.name}</TableCell>
                 <TableCell>{user.email}</TableCell>
                 <TableCell>
-                  <Badge variant={user.role === 'admin' ? 'default' : 'secondary'}>
-                    {user.role === 'admin' ? 'Admin' : 'Agent'}
+                  <Badge variant={user.role === Role.admin ? 'default' : 'secondary'}>
+                    {user.role === Role.admin ? 'Admin' : 'Agent'}
                   </Badge>
                 </TableCell>
                 <TableCell className="text-muted-foreground">{dateFormat.format(new Date(user.createdAt))}</TableCell>

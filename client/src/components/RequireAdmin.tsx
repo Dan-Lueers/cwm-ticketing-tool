@@ -1,4 +1,5 @@
 import { Navigate, Outlet } from 'react-router'
+import { Role } from 'core/roles'
 import { authClient } from '../lib/auth-client.ts'
 
 /**
@@ -8,7 +9,7 @@ import { authClient } from '../lib/auth-client.ts'
 export function RequireAdmin() {
   const { data: session } = authClient.useSession()
 
-  if (session?.user.role !== 'admin') {
+  if (session?.user.role !== Role.admin) {
     return <Navigate to="/" replace />
   }
   return <Outlet />

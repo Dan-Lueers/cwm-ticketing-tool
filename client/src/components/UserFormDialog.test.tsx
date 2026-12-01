@@ -3,13 +3,14 @@ import { useState } from 'react'
 import { fireEvent, screen, waitFor, waitForElementToBeRemoved, within } from '@testing-library/react'
 import axios, { AxiosError, AxiosHeaders, type AxiosResponse } from 'axios'
 import { renderWithQueryClient } from '../../test/render.tsx'
+import { Role } from 'core/roles'
 import { UserFormDialog } from './UserFormDialog.tsx'
 import type { UserListItem } from './UsersTable.tsx'
 
 // The "New user" and edit buttons live on the page (UsersPage.test.tsx); these tests drive the dialog directly.
 
-const created = { id: 'u3', name: 'Carol Agent', email: 'carol@example.com', role: 'agent', createdAt: '2026-11-03T10:00:00.000Z' }
-const bob: UserListItem = { id: 'u2', name: 'Bob Agent', email: 'bob@example.com', role: 'agent', createdAt: '2026-11-02T10:00:00.000Z' }
+const created = { id: 'u3', name: 'Carol Agent', email: 'carol@example.com', role: Role.agent, createdAt: '2026-11-03T10:00:00.000Z' }
+const bob: UserListItem = { id: 'u2', name: 'Bob Agent', email: 'bob@example.com', role: Role.agent, createdAt: '2026-11-02T10:00:00.000Z' }
 
 /** Stands in for the server: every `axios.post` call runs `respond` instead of a request. */
 function mockPost(respond: () => Promise<unknown>) {

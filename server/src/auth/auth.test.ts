@@ -27,6 +27,9 @@ beforeAll(async () => {
     updateUser: async () => {
       throw new Error("not used")
     },
+    deleteUser: async () => {
+      throw new Error("not used")
+    },
   })
   server = app.listen(0)
   await new Promise<void>((resolve) => server.once('listening', resolve))

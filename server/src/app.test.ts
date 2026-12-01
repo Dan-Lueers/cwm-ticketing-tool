@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net'
 import { createApp, type AppDependencies } from './app.ts'
 import type { Session } from './auth/auth.ts'
 import { Role } from './generated/prisma/enums.ts'
-import { EmailTakenError, UserNotFoundError } from './users/errors.ts'
+import { AdminDeletionError, EmailTakenError, UserNotFoundError } from './users/errors.ts'
 
 let server: Server | undefined
 
@@ -31,6 +31,9 @@ async function start(deps: Partial<AppDependencies> = {}) {
     },
     updateUser: async () => {
       throw new Error('updateUser not stubbed')
+    },
+    deleteUser: async () => {
+      throw new Error('deleteUser not stubbed')
     },
     ...deps,
   })
@@ -345,6 +348,80 @@ describe('PATCH /api/users/:id', () => {
       },
     })
     const res = await patchUser(baseUrl, 'u2', edit)
+    expect(res.status).toBe(500)
+    expect(await res.json()).toEqual({ error: 'Internal server error' })
+  })
+})
+
+describe('DELETE /api/users/:id', () => {
+  /** A fake `deleteUser` that records the ids it was called with. */
+  function recordingDeleteUser() {
+    const ids: string[] = []
+    const deleteUser: AppDependencies['deleteUser'] = async (id) => {
+      ids.push(id)
+    }
+    return { ids, deleteUser }
+  }
+
+  const deleteRequest = (baseUrl: string, id: string) => fetch(`${baseUrl}/api/users/${id}`, { method: 'DELETE' })
+
+  test('returns 401 without a session', async () => {
+    const { ids, deleteUser } = recordingDeleteUser()
+    const baseUrl = await start({ deleteUser })
+    expect((await deleteRequest(baseUrl, 'u2')).status).toBe(401)
+    expect(ids).toEqual([])
+  })
+
+  test('returns 403 for agents', async () => {
+    const { ids, deleteUser } = recordingDeleteUser()
+    const baseUrl = await start({ getSession: signedInAs(Role.agent), deleteUser })
+    const res = await deleteRequest(baseUrl, 'u2')
+    expect(res.status).toBe(403)
+    expect(await res.json()).toEqual({ error: 'Forbidden' })
+    expect(ids).toEqual([])
+  })
+
+  test('deletes the user for admins and returns 204 with no body', async () => {
+    const { ids, deleteUser } = recordingDeleteUser()
+    const baseUrl = await start({ getSession: signedInAs(Role.admin), deleteUser })
+    const res = await deleteRequest(baseUrl, 'u2')
+    expect(res.status).toBe(204)
+    expect(await res.text()).toBe('')
+    expect(ids).toEqual(['u2'])
+  })
+
+  test('returns 403 when the user is an admin', async () => {
+    const baseUrl = await start({
+      getSession: signedInAs(Role.admin),
+      deleteUser: async () => {
+        throw new AdminDeletionError()
+      },
+    })
+    const res = await deleteRequest(baseUrl, 'u1')
+    expect(res.status).toBe(403)
+    expect(await res.json()).toEqual({ error: "Admins can't be deleted" })
+  })
+
+  test('returns 404 for an unknown or already deleted user', async () => {
+    const baseUrl = await start({
+      getSession: signedInAs(Role.admin),
+      deleteUser: async () => {
+        throw new UserNotFoundError()
+      },
+    })
+    const res = await deleteRequest(baseUrl, 'gone')
+    expect(res.status).toBe(404)
+    expect(await res.json()).toEqual({ error: 'User not found' })
+  })
+
+  test('returns JSON 500 when deleting fails', async () => {
+    const baseUrl = await start({
+      getSession: signedInAs(Role.admin),
+      deleteUser: async () => {
+        throw new Error('database down')
+      },
+    })
+    const res = await deleteRequest(baseUrl, 'u2')
     expect(res.status).toBe(500)
     expect(await res.json()).toEqual({ error: 'Internal server error' })
   })

@@ -2,11 +2,12 @@ import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { fireEvent, screen, waitFor, waitForElementToBeRemoved, within } from '@testing-library/react'
 import axios, { AxiosError, AxiosHeaders, type AxiosResponse } from 'axios'
 import { renderWithQueryClient } from '../../test/render.tsx'
+import { Role } from 'core/roles'
 import { UsersPage } from './UsersPage.tsx'
 
 const users = [
-  { id: 'u1', name: 'Ada Admin', email: 'ada@example.com', role: 'admin', createdAt: '2026-11-01T10:00:00.000Z' },
-  { id: 'u2', name: 'Bob Agent', email: 'bob@example.com', role: 'agent', createdAt: '2026-11-02T10:00:00.000Z' },
+  { id: 'u1', name: 'Ada Admin', email: 'ada@example.com', role: Role.admin, createdAt: '2026-11-01T10:00:00.000Z' },
+  { id: 'u2', name: 'Bob Agent', email: 'bob@example.com', role: Role.agent, createdAt: '2026-11-02T10:00:00.000Z' },
 ]
 
 /** Stands in for the server: every `axios.get` call runs `respond` instead of a request. */
@@ -31,6 +32,7 @@ afterEach(() => {
   ;(axios.get as unknown as { mockRestore?: () => void }).mockRestore?.()
   ;(axios.post as unknown as { mockRestore?: () => void }).mockRestore?.()
   ;(axios.patch as unknown as { mockRestore?: () => void }).mockRestore?.()
+  ;(axios.delete as unknown as { mockRestore?: () => void }).mockRestore?.()
 })
 
 // The table's own rendering (skeleton rows, cells, badges, empty state) is tested in UsersTable.test.tsx; these
@@ -108,7 +110,7 @@ test('retries a server error and shows the list once it succeeds', async () => {
 })
 
 test('creating a user from the "New user" dialog reloads the list', async () => {
-  const carol = { id: 'u3', name: 'Carol Agent', email: 'carol@example.com', role: 'agent', createdAt: '2026-11-03T10:00:00.000Z' }
+  const carol = { id: 'u3', name: 'Carol Agent', email: 'carol@example.com', role: Role.agent, createdAt: '2026-11-03T10:00:00.000Z' }
   let created = false
   const get = mockGet(() => ok({ users: created ? [...users, carol] : users })())
   const post = spyOn(axios, 'post').mockImplementation((async () => {
@@ -284,5 +286,60 @@ describe('one dialog for creating and editing', () => {
 
     await waitForElementToBeRemoved(() => screen.queryByRole('dialog'))
     await waitFor(() => expect(document.activeElement).toBe(editBob))
+  })
+})
+
+describe('deleting', () => {
+  test('agents have a delete button; admins have none', async () => {
+    mockGet(ok({ users }))
+    renderPage()
+    await screen.findByText('Ada Admin')
+
+    const button = screen.getByRole('button', { name: 'Delete Bob Agent' })
+    expect(button).toHaveAttribute('title', 'Delete Bob Agent')
+    expect(button.querySelector('svg')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Delete Ada Admin' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Edit Ada Admin' })).toBeInTheDocument()
+  })
+
+  test('confirming removes the user from the list', async () => {
+    let deleted = false
+    const get = mockGet(() => ok({ users: deleted ? [users[0]] : users })())
+    const remove = spyOn(axios, 'delete').mockImplementation((async () => {
+      deleted = true
+      return { data: '', status: 204 }
+    }) as typeof axios.delete)
+
+    renderPage()
+    await screen.findByText('Bob Agent')
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Bob Agent' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Delete Bob Agent?' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete user' }))
+
+    await waitForElementToBeRemoved(() => screen.queryByRole('alertdialog'))
+    // The list may already have reloaded; a plain throw keeps waitFor cheap (no DOM printed on each retry).
+    await waitFor(() => {
+      if (screen.queryByText('Bob Agent')) throw new Error('Bob Agent is still listed')
+    })
+    expect(screen.getByText('Ada Admin')).toBeInTheDocument()
+    expect(remove).toHaveBeenCalledWith('/api/users/u2')
+    expect(get).toHaveBeenCalledTimes(2)
+  })
+
+  test('the page shows one dialog at a time, switching between delete and edit', async () => {
+    mockGet(ok({ users }))
+    renderPage()
+    await screen.findByText('Bob Agent')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Bob Agent' }))
+    const confirmation = await screen.findByRole('alertdialog', { name: 'Delete Bob Agent?' })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    fireEvent.click(within(confirmation).getByRole('button', { name: 'Cancel' }))
+    await waitForElementToBeRemoved(() => screen.queryByRole('alertdialog'))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Bob Agent' }))
+    const form = await screen.findByRole('dialog', { name: 'Edit user' })
+    expect(within(form).getByLabelText('Name')).toHaveValue('Bob Agent')
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
   })
 })

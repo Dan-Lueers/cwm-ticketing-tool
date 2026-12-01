@@ -29,6 +29,8 @@ model User {
   accounts      Account[]
 
   role Role @default(agent)
+  /// Set when an admin deletes the user (soft delete): hidden from the list, can't sign in. Null = active.
+  deletedAt DateTime?
 
   @@unique([email])
   @@map("user")

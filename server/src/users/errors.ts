@@ -13,3 +13,10 @@ export class UserNotFoundError extends Error {
     super('User not found')
   }
 }
+
+/** Thrown by `deleteUser` for an admin: admins can't be deleted. */
+export class AdminDeletionError extends Error {
+  constructor() {
+    super("Admins can't be deleted")
+  }
+}

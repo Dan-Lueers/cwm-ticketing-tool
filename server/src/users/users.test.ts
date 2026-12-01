@@ -8,8 +8,8 @@ import { auth } from '../auth/auth.ts'
 import { checkDatabase, prisma } from '../db/prisma.ts'
 import { ensureUser } from '../db/seed.ts'
 import { Role } from '../generated/prisma/enums.ts'
-import { EmailTakenError, UserNotFoundError } from './errors.ts'
-import { createUser, listUsers, updateUser } from './users.ts'
+import { AdminDeletionError, EmailTakenError, UserNotFoundError } from './errors.ts'
+import { createUser, deleteUser, listUsers, updateUser } from './users.ts'
 
 const id = crypto.randomUUID()
 const adminEmail = `users-admin-${id}@example.com`
@@ -32,6 +32,7 @@ beforeAll(async () => {
     listUsers,
     createUser,
     updateUser,
+    deleteUser,
   })
   server = app.listen(0)
   await new Promise<void>((resolve) => server.once('listening', resolve))
@@ -240,5 +241,97 @@ describe('updateUser', () => {
     })
     expect(res.status).toBe(403)
     expect((await prisma.user.findUniqueOrThrow({ where: { id: agent.id } })).name).toBe(agent.name)
+  })
+})
+
+describe('deleteUser (soft delete)', () => {
+  let n = 0
+  /** A fresh agent for one test, signed in once, with a unique email that afterAll cleans up. */
+  async function signedInAgent() {
+    const email = `users-delete${++n}-${id}@example.com`
+    const agent = await createUser({ name: `Delete Agent ${n}`, email, password: 'agent-password' })
+    const cookie = await signInCookie(email, 'agent-password')
+    return { ...agent, cookie }
+  }
+
+  test('marks the user deleted and hides them from the list; the row stays', async () => {
+    const agent = await signedInAgent()
+
+    await deleteUser(agent.id)
+
+    const row = await prisma.user.findUniqueOrThrow({ where: { id: agent.id } })
+    expect(row.deletedAt).toBeInstanceOf(Date)
+    expect((await listUsers()).map((u) => u.id)).not.toContain(agent.id)
+  })
+
+  test("signs the user out and stops them signing in, even with the right password", async () => {
+    const agent = await signedInAgent()
+
+    await deleteUser(agent.id)
+
+    expect(await meStatus(agent.cookie)).toBe(401)
+    const res = await fetch(`${baseUrl}/api/auth/sign-in/email`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: agent.email, password: 'agent-password' }),
+    })
+    // Same answer as a wrong password, so it doesn't reveal that the account exists.
+    expect(res.status).toBe(401)
+    expect(await res.json()).toMatchObject({ code: 'INVALID_EMAIL_OR_PASSWORD', message: 'Invalid email or password' })
+    expect(await prisma.session.count({ where: { userId: agent.id } })).toBe(0)
+  })
+
+  test("refuses to delete an admin and changes nothing", async () => {
+    const admin = await prisma.user.findUniqueOrThrow({ where: { email: adminEmail } })
+    const cookie = await signInCookie(adminEmail)
+
+    await expect(deleteUser(admin.id)).rejects.toBeInstanceOf(AdminDeletionError)
+
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: admin.id } })).deletedAt).toBeNull()
+    expect(await meStatus(cookie)).toBe(200)
+  })
+
+  test('an unknown or already deleted user is "not found", for deleting and editing alike', async () => {
+    const agent = await signedInAgent()
+    await deleteUser(agent.id)
+    const deletedAt = (await prisma.user.findUniqueOrThrow({ where: { id: agent.id } })).deletedAt
+
+    await expect(deleteUser(agent.id)).rejects.toBeInstanceOf(UserNotFoundError)
+    await expect(deleteUser('does-not-exist')).rejects.toBeInstanceOf(UserNotFoundError)
+    await expect(
+      updateUser(agent.id, { name: 'Back From The Dead', email: agent.email, password: 'new-password' }),
+    ).rejects.toBeInstanceOf(UserNotFoundError)
+    // Deleting again didn't move the deletion date, and the failed edit changed nothing.
+    expect(await prisma.user.findUniqueOrThrow({ where: { id: agent.id } })).toMatchObject({ deletedAt, name: agent.name })
+  })
+
+  test("a deleted user's email stays taken", async () => {
+    const agent = await signedInAgent()
+    await deleteUser(agent.id)
+
+    await expect(createUser({ name: 'Same Email', email: agent.email, password: 'whatever-password' })).rejects.toBeInstanceOf(
+      EmailTakenError,
+    )
+  })
+
+  test('an admin deletes an agent with DELETE /api/users/:id; an agent gets 403', async () => {
+    const agent = await signedInAgent()
+    const other = await signedInAgent()
+    const remove = (userId: string, cookie: string) =>
+      fetch(`${baseUrl}/api/users/${userId}`, { method: 'DELETE', headers: { cookie } })
+
+    expect((await remove(agent.id, await signInCookie(agentEmail))).status).toBe(403)
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: agent.id } })).deletedAt).toBeNull()
+
+    const adminCookie = await signInCookie(adminEmail)
+    expect((await remove(agent.id, adminCookie)).status).toBe(204)
+    expect((await remove(agent.id, adminCookie)).status).toBe(404)
+    expect(await meStatus(agent.cookie)).toBe(401)
+    expect(await meStatus(other.cookie)).toBe(200) // only the deleted user is signed out
+
+    const admin = await prisma.user.findUniqueOrThrow({ where: { email: adminEmail } })
+    const res = await remove(admin.id, adminCookie)
+    expect(res.status).toBe(403)
+    expect(await res.json()).toEqual({ error: "Admins can't be deleted" })
   })
 })
